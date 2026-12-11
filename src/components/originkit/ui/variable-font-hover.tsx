@@ -1,4 +1,4 @@
-// Weight Hover — Originkit Variable Font Hover Effect
+// Weight Hover: Originkit Variable Font Hover Effect
 import * as React from "react"
 import { useEffect, useMemo, useRef } from "react"
 import {

@@ -61,7 +61,7 @@ export const assignXCards: Card[] = [
   {
     title: "Daily Task Calendar",
     description:
-      "Apple-style day schedule tracking completed and pending deliverables, milestone deadlines, and supervisor sign-offs — without a single meeting.",
+      "See what is done, what is next and when it is due, without a single meeting.",
     skeleton: (
       <div className="w-full h-26 sm:h-44 lg:h-52 rounded-xl bg-gradient-to-br from-black/50 via-black/35 to-black/50 backdrop-blur-md border border-white/20 p-2 sm:p-3 flex flex-col justify-between text-left text-white select-none">
         <div>
@@ -116,7 +116,7 @@ export const assignXCards: Card[] = [
 
         {/* Footer */}
         <div className="pt-1 sm:pt-1.5 border-t border-white/15 flex items-center justify-between text-[7px] sm:text-[8.5px] text-white/80">
-          <span>Supervisor: Arjun Mehta</span>
+          <span>Coordinator assigned</span>
           <span className="text-white/60">Next: Sep 12</span>
         </div>
       </div>
@@ -131,9 +131,9 @@ export const assignXCards: Card[] = [
   },
 
   {
-    title: "Your Project Lead",
+    title: "Your Coordinator",
     description:
-      "Chat directly with your project supervisor. Every piece of work is quality-checked before it reaches you.",
+      "Chat directly with your Coordinator. Every piece of work is quality-checked before it reaches you.",
     skeleton: (
       <div className="w-full h-26 sm:h-44 lg:h-52 rounded-xl bg-white/95 text-slate-900 border border-slate-200/80 p-2 sm:p-3.5 flex flex-col justify-between text-left shadow-sm select-none">
         <div>
@@ -153,15 +153,13 @@ export const assignXCards: Card[] = [
         </div>
 
         <div className="flex items-start gap-1.5 sm:gap-2 text-left bg-slate-50/80 p-1 sm:p-2 rounded-lg border border-slate-100">
-          <img
-            className="w-5 h-5 sm:w-6 sm:h-6 rounded-full object-cover shrink-0 mt-0.5"
-            src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=60&auto=format&fit=crop&q=80"
-            alt="Arjun Mehta"
-          />
+          <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-full shrink-0 mt-0.5 bg-orange-100 text-[#E0480C] flex items-center justify-center" aria-hidden="true">
+            <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+          </span>
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between">
               <p className="text-[8.5px] sm:text-[10px] font-bold text-slate-900 truncate">
-                Arjun Mehta
+                Coordinator
               </p>
               <span className="text-[7.5px] sm:text-[8.5px] text-emerald-600 font-semibold">Active</span>
             </div>
@@ -182,9 +180,9 @@ export const assignXCards: Card[] = [
   },
 
   {
-    title: "Payment Protection",
+    title: "One Fixed Price",
     description:
-      "Your money is held safely and only released step-by-step after you review and approve the work.",
+      "You get one fixed quote in rupees before work starts. The price does not change unless you ask for more.",
     skeleton: (
       <div className="w-full h-26 sm:h-44 lg:h-52 rounded-xl bg-gradient-to-br from-black/45 via-black/30 to-black/45 backdrop-blur-md border border-white/20 p-2 sm:p-3 flex flex-col justify-center space-y-1 sm:space-y-2 text-left text-white select-none">
         <div className="flex items-center justify-between p-1 sm:p-2 rounded-lg bg-emerald-500/20 border border-emerald-400/30">
@@ -200,7 +198,7 @@ export const assignXCards: Card[] = [
             <CheckCircle2 className="w-3 sm:w-3.5 h-3 sm:h-3.5 text-emerald-300 shrink-0" />
             <span className="text-[8px] sm:text-[10.5px] font-medium text-white truncate">02 UI/UX Design</span>
           </div>
-          <span className="text-[7px] sm:text-[9px] font-bold text-emerald-300 bg-emerald-950/40 px-1 sm:px-1.5 py-0.5 rounded">₹15k Paid</span>
+          <span className="text-[7px] sm:text-[9px] font-bold text-emerald-300 bg-emerald-950/40 px-1 sm:px-1.5 py-0.5 rounded">Done</span>
         </div>
 
         <div className="flex items-center justify-between p-1 sm:p-2 rounded-lg bg-amber-500/20 border border-amber-400/30">
@@ -224,7 +222,7 @@ export const assignXCards: Card[] = [
   {
     title: "Expert Team",
     description:
-      "Hand-picked developers and designers work behind the scenes while your project lead coordinates everything.",
+      "Hand-picked experts work behind the scenes while your Coordinator manages everything.",
     skeleton: (
       <div className="w-full h-26 sm:h-44 lg:h-52 rounded-xl bg-gradient-to-br from-black/45 via-black/30 to-black/45 backdrop-blur-md border border-white/20 p-2 sm:p-3.5 flex flex-col justify-between text-left text-white select-none">
         <div>
@@ -239,14 +237,10 @@ export const assignXCards: Card[] = [
           <div className="space-y-1 sm:space-y-2">
             <div className="flex items-center justify-between bg-white/10 p-1 sm:p-1.5 rounded-lg">
               <div className="flex items-center gap-1.5 sm:gap-2">
-                <img
-                  className="w-4 h-4 sm:w-5 sm:h-5 rounded-full object-cover"
-                  src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=60&auto=format&fit=crop&q=80"
-                  alt="Elena"
-                />
+                <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-white/20 text-[7px] sm:text-[9px] font-bold flex items-center justify-center" aria-hidden="true">W</span>
                 <div>
-                  <p className="text-[8px] sm:text-[10px] font-medium leading-tight">Elena (Web Pages)</p>
-                  <p className="text-[6.5px] sm:text-[8px] text-white/60">Checked by Lead</p>
+                  <p className="text-[8px] sm:text-[10px] font-medium leading-tight">Web Expert</p>
+                  <p className="text-[6.5px] sm:text-[8px] text-white/60">Checked by Coordinator</p>
                 </div>
               </div>
               <CheckSquare className="w-2.5 sm:w-3 h-2.5 sm:h-3 text-emerald-400" />
@@ -254,14 +248,10 @@ export const assignXCards: Card[] = [
 
             <div className="flex items-center justify-between bg-white/10 p-1 sm:p-1.5 rounded-lg">
               <div className="flex items-center gap-1.5 sm:gap-2">
-                <img
-                  className="w-4 h-4 sm:w-5 sm:h-5 rounded-full object-cover"
-                  src="https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=60&auto=format&fit=crop&q=80"
-                  alt="Marcus"
-                />
+                <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-white/20 text-[7px] sm:text-[9px] font-bold flex items-center justify-center" aria-hidden="true">B</span>
                 <div>
-                  <p className="text-[8px] sm:text-[10px] font-medium leading-tight">Marcus (Server)</p>
-                  <p className="text-[6.5px] sm:text-[8px] text-white/60">Checked by Lead</p>
+                  <p className="text-[8px] sm:text-[10px] font-medium leading-tight">Backend Expert</p>
+                  <p className="text-[6.5px] sm:text-[8px] text-white/60">Checked by Coordinator</p>
                 </div>
               </div>
               <CheckSquare className="w-2.5 sm:w-3 h-2.5 sm:h-3 text-emerald-400" />
@@ -270,7 +260,7 @@ export const assignXCards: Card[] = [
         </div>
 
         <div className="text-center pt-0.5 sm:pt-1 border-t border-white/10">
-          <span className="text-[7.5px] sm:text-[9px] text-white/75 font-medium">You don't manage anyone — we do</span>
+          <span className="text-[7.5px] sm:text-[9px] text-white/75 font-medium">You don't manage anyone. We do.</span>
         </div>
       </div>
     ),

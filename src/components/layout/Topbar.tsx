@@ -7,16 +7,17 @@ import { useApp } from '../../context/AppContext';
 export const Topbar: React.FC = () => {
   const { currentRoute, navigate } = useNavigation();
   const {
-    notifications,
+    unreadCount,
     setMobileMenuOpen,
     searchQuery,
     setSearchQuery,
     sidebarCollapsed,
-    toggleSidebar
+    toggleSidebar,
+    currentUser
   } = useApp();
+  const initials = (currentUser?.fullName || currentUser?.email || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
   const [showSearchInput, setShowSearchInput] = useState(false);
 
-  const unreadCount = notifications.filter(n => !n.isRead).length;
 
   const getBreadcrumbTitle = () => {
     switch (currentRoute.path) {
@@ -85,7 +86,7 @@ export const Topbar: React.FC = () => {
               <input
                 type="text"
                 autoFocus
-                placeholder="Search projects, files, invoices..."
+                placeholder="Search requests..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onBlur={() => {
@@ -143,10 +144,11 @@ export const Topbar: React.FC = () => {
             className="user-avatar"
             style={{ width: '30px', height: '30px' }}
           >
-            <img
-              src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80"
-              alt="Alex Vance"
-            />
+            {currentUser?.avatarUrl ? (
+              <img src={currentUser.avatarUrl} alt="" />
+            ) : (
+              <span aria-hidden="true" style={{ fontSize: '11px', fontWeight: 700 }}>{initials}</span>
+            )}
           </div>
         </div>
       </div>

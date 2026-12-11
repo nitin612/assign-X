@@ -1,81 +1,119 @@
-/* Modern My Work Page — Clean SaaS Project Management & Filters */
-import React, { useState } from 'react';
+/* Modern My Work Page, Clean SaaS Project Management & Filters.
+   Lists drafts (GET /work/drafts) and requests opened or sent in this tab.
+   A full list needs GET /projects (PRJ-002). */
+import React, { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useNavigation } from '../context/NavigationContext';
 import { ProjectRow } from '../components/project/ProjectRow';
 import { ProjectCard } from '../components/project/ProjectCard';
 import { EmptyState } from '../components/common/EmptyState';
+import { ErrorBlock, Loading } from '../components/common/LoadStates';
+import { projectPath } from '../lib/openProject';
+import { categoryLabel, errorMessage, workService } from '../services';
+import type { Project, ProjectStatus, WorkCategory } from '../types';
 import {
   Search,
   Briefcase,
   LayoutGrid,
   List,
-  ArrowRight
+  ArrowRight,
+  Info,
+  Trash2
 } from 'lucide-react';
 
+type TabId = 'all' | 'active' | 'awaiting' | 'drafts' | 'completed' | 'cancelled';
+
+const CLOSED: ProjectStatus[] = ['COMPLETED', 'CANCELLED'];
+const needsAction = (p: Project) => (p.status === 'AWAITING_PAYMENT' && Boolean(p.quote)) || p.status === 'DELIVERED';
+
+const inTab = (p: Project, tab: TabId): boolean => {
+  switch (tab) {
+    case 'active':
+      return p.status !== 'DRAFT' && !CLOSED.includes(p.status) && !needsAction(p);
+    case 'awaiting':
+      return needsAction(p);
+    case 'drafts':
+      return p.status === 'DRAFT';
+    case 'completed':
+      return p.status === 'COMPLETED';
+    case 'cancelled':
+      return p.status === 'CANCELLED';
+    default:
+      return true;
+  }
+};
+
 export const MyWorkPage: React.FC = () => {
-  const { projects } = useApp();
+  const { recentProjects, drafts, reloadDrafts } = useApp();
   const { navigate } = useNavigation();
 
-  const [activeTab, setActiveTab] = useState<string>('all');
+  const [activeTab, setActiveTab] = useState<TabId>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [selectedSupervisor, setSelectedSupervisor] = useState<string>('all');
+  const [selectedCategory, setSelectedCategory] = useState<WorkCategory | 'all'>('all');
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('grid');
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const tabs = [
-    { id: 'all', label: 'All', count: projects.length },
-    {
-      id: 'active',
-      label: 'Active',
-      count: projects.filter(p => p.status === 'In Progress' || p.status === 'Under Review').length
-    },
-    {
-      id: 'awaiting',
-      label: 'Awaiting Action',
-      count: projects.filter(p => p.status === 'Awaiting Action' || p.nextAction !== undefined).length
-    },
-    {
-      id: 'completed',
-      label: 'Completed',
-      count: projects.filter(p => p.status === 'Completed').length
-    },
-    {
-      id: 'cancelled',
-      label: 'Cancelled',
-      count: projects.filter(p => p.status === 'Cancelled').length
-    }
+  // Requests from this tab plus saved drafts. A request that was sent keeps its live copy.
+  const items = useMemo(() => {
+    const seen = new Set(recentProjects.map(p => p.id));
+    return [...recentProjects, ...drafts.data.filter(d => !seen.has(d.id))];
+  }, [recentProjects, drafts.data]);
+
+  const tabs: { id: TabId; label: string; count: number }[] = [
+    { id: 'all', label: 'All', count: items.length },
+    { id: 'active', label: 'Active', count: items.filter(p => inTab(p, 'active')).length },
+    { id: 'awaiting', label: 'Awaiting Action', count: items.filter(p => inTab(p, 'awaiting')).length },
+    { id: 'drafts', label: 'Drafts', count: items.filter(p => inTab(p, 'drafts')).length },
+    { id: 'completed', label: 'Completed', count: items.filter(p => inTab(p, 'completed')).length },
+    { id: 'cancelled', label: 'Cancelled', count: items.filter(p => inTab(p, 'cancelled')).length }
   ];
 
-  // Distinct categories & supervisors
-  const categories = Array.from(new Set(projects.map(p => p.category)));
-  const supervisors = Array.from(new Set(projects.map(p => p.supervisor.name)));
+  // Distinct categories
+  const categories = Array.from(new Set(items.map(p => p.category)));
 
-  // Filter projects
-  const filteredProjects = projects.filter(p => {
-    // Tab filter
-    if (activeTab === 'active' && !(p.status === 'In Progress' || p.status === 'Under Review')) return false;
-    if (activeTab === 'awaiting' && !(p.status === 'Awaiting Action' || p.nextAction !== undefined)) return false;
-    if (activeTab === 'completed' && p.status !== 'Completed') return false;
-    if (activeTab === 'cancelled' && p.status !== 'Cancelled') return false;
-
-    // Category filter
+  // Filter requests
+  const filteredProjects = items.filter(p => {
+    if (!inTab(p, activeTab)) return false;
     if (selectedCategory !== 'all' && p.category !== selectedCategory) return false;
 
-    // Supervisor filter
-    if (selectedSupervisor !== 'all' && p.supervisor.name !== selectedSupervisor) return false;
-
-    // Search query
+    const q = searchQuery.trim().toLowerCase();
     if (
-      searchQuery &&
-      !p.title.toLowerCase().includes(searchQuery.toLowerCase()) &&
-      !p.id.toLowerCase().includes(searchQuery.toLowerCase())
+      q &&
+      !p.title.toLowerCase().includes(q) &&
+      !p.projectCode.toLowerCase().includes(q) &&
+      !categoryLabel(p.category).toLowerCase().includes(q)
     ) {
       return false;
     }
 
     return true;
   });
+
+  const openCount = items.filter(p => p.status !== 'DRAFT' && !CLOSED.includes(p.status)).length;
+  const draftsLoading = drafts.state === 'loading' && drafts.data.length === 0;
+
+  const open = (p: Project) => navigate(projectPath(p));
+
+  const removeDraft = async (p: Project) => {
+    if (!window.confirm(`Delete the draft "${p.title}"? This cannot be undone.`)) return;
+    setDeleting(p.id);
+    setError(null);
+    try {
+      await workService.deleteDraft(p.id);
+      await reloadDrafts();
+    } catch (err) {
+      setError(errorMessage(err, 'Could not delete the draft.'));
+    } finally {
+      setDeleting(null);
+    }
+  };
+
+  const clearFilters = () => {
+    setActiveTab('all');
+    setSelectedCategory('all');
+    setSearchQuery('');
+  };
 
   return (
     <div className="flex flex-col gap-6 w-full max-w-7xl mx-auto pb-12">
@@ -87,7 +125,7 @@ export const MyWorkPage: React.FC = () => {
               My Work
             </h1>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-              On Track
+              {openCount} Open
             </span>
           </div>
           <p className="text-sm text-slate-600 dark:text-slate-400 font-normal leading-relaxed">
@@ -105,14 +143,17 @@ export const MyWorkPage: React.FC = () => {
       </div>
 
       {/* ── Tabs Navigation (Modern Sleek Pills) ── */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="flex items-center gap-2 overflow-x-auto pb-1" role="tablist">
         {tabs.map(tab => {
           const isActive = activeTab === tab.id;
+          const showCount = !(tab.id === 'drafts' && draftsLoading);
 
           return (
             <button
               key={tab.id}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all ${
+              role="tab"
+              aria-selected={isActive}
+              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-all shrink-0 ${
                 isActive
                   ? 'bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white shadow-[0_3px_12px_-1px_rgba(238,107,80,0.35)]'
                   : 'bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800 border border-stone-200/80 dark:border-zinc-800'
@@ -120,15 +161,17 @@ export const MyWorkPage: React.FC = () => {
               onClick={() => setActiveTab(tab.id)}
             >
               <span>{tab.label}</span>
-              <span
-                className={`px-1.5 py-0.2 text-[10px] rounded-full font-bold ${
-                  isActive
-                    ? 'bg-white/30 text-white border border-white/30'
-                    : 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400'
-                }`}
-              >
-                {tab.count}
-              </span>
+              {showCount && (
+                <span
+                  className={`px-1.5 py-0.2 text-[10px] rounded-full font-bold ${
+                    isActive
+                      ? 'bg-white/30 text-white border border-white/30'
+                      : 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              )}
             </button>
           );
         })}
@@ -142,7 +185,8 @@ export const MyWorkPage: React.FC = () => {
             <Search size={14} className="text-slate-400" />
             <input
               type="text"
-              placeholder="Search work, tags, supervisors..."
+              aria-label="Search requests"
+              placeholder="Search by title, code or category..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="bg-transparent text-xs text-slate-800 dark:text-zinc-200 outline-none w-full placeholder:text-slate-400"
@@ -151,31 +195,19 @@ export const MyWorkPage: React.FC = () => {
 
           {/* Category Dropdown */}
           <select
+            aria-label="Filter by category"
             className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700/60 text-xs font-semibold text-slate-700 dark:text-zinc-300 outline-none cursor-pointer"
             value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
+            onChange={(e) => setSelectedCategory(e.target.value as WorkCategory | 'all')}
           >
             <option value="all">All Categories</option>
             {categories.map(cat => (
-              <option key={cat} value={cat}>{cat}</option>
-            ))}
-          </select>
-
-          {/* Supervisor Dropdown */}
-          <select
-            className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-zinc-800/60 border border-slate-200 dark:border-zinc-700/60 text-xs font-semibold text-slate-700 dark:text-zinc-300 outline-none cursor-pointer"
-            value={selectedSupervisor}
-            onChange={(e) => setSelectedSupervisor(e.target.value)}
-          >
-            <option value="all">All Supervisors</option>
-            {supervisors.map(sup => (
-              <option key={sup} value={sup}>{sup}</option>
+              <option key={cat} value={cat}>{categoryLabel(cat)}</option>
             ))}
           </select>
         </div>
 
-        {/* View Switcher */}
-        {/* View Switcher: Grid, List, and Apple-style Calendar */}
+        {/* View Switcher: Grid and List */}
         <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-zinc-800">
           <button
             className={`p-1.5 rounded-lg transition-all cursor-pointer ${
@@ -185,6 +217,8 @@ export const MyWorkPage: React.FC = () => {
             }`}
             onClick={() => setViewMode('grid')}
             title="Grid View"
+            aria-label="Grid view"
+            aria-pressed={viewMode === 'grid'}
           >
             <LayoutGrid size={15} />
           </button>
@@ -196,37 +230,95 @@ export const MyWorkPage: React.FC = () => {
             }`}
             onClick={() => setViewMode('table')}
             title="List View"
+            aria-label="List view"
+            aria-pressed={viewMode === 'table'}
           >
             <List size={15} />
           </button>
         </div>
       </div>
 
-      {/* ── Project Cards / Rows ── */}
-      {filteredProjects.length === 0 ? (
-        <EmptyState
-          icon={Briefcase}
-          title="No projects found"
-          description="Try changing your search terms or filter criteria to see your projects."
-          actionText="Clear Filters"
-          onAction={() => {
-            setActiveTab('all');
-            setSelectedCategory('all');
-            setSelectedSupervisor('all');
-            setSearchQuery('');
-          }}
-        />
+      <p className="flex items-start gap-2 text-xs text-slate-500 dark:text-zinc-400 -mt-2">
+        <Info size={14} className="shrink-0 mt-px" />
+        <span>
+          This shows your drafts and the requests you sent or opened in this session. A full list of all your requests is coming soon. Links in your notifications and emails open any request.
+        </span>
+      </p>
+
+      {error && <ErrorBlock message={error} />}
+      {drafts.state === 'error' && (
+        <ErrorBlock message={drafts.error ?? 'Could not load drafts.'} onRetry={() => void reloadDrafts()} />
+      )}
+
+      {/* ── Request Cards / Rows ── */}
+      {draftsLoading && (activeTab === 'drafts' || items.length === 0) ? (
+        <Loading label="Loading drafts..." />
+      ) : filteredProjects.length === 0 ? (
+        items.length === 0 ? (
+          <EmptyState
+            icon={Briefcase}
+            title="No requests here yet"
+            description="Send a request, or open one from a notification."
+            actionText="Create New Work"
+            onAction={() => navigate('/create')}
+          />
+        ) : (
+          <EmptyState
+            icon={Briefcase}
+            title="No requests found"
+            description="Try changing your search terms or filter criteria to see your requests."
+            actionText="Clear Filters"
+            onAction={clearFilters}
+          />
+        )
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredProjects.map(project => (
-            <ProjectCard key={project.id} project={project} />
-          ))}
+          {filteredProjects.map(project =>
+            project.status === 'DRAFT' ? (
+              <div key={project.id} className="flex flex-col gap-1.5">
+                <ProjectCard project={project} onOpen={open} />
+                <button
+                  type="button"
+                  disabled={deleting === project.id}
+                  onClick={() => void removeDraft(project)}
+                  className="self-end flex items-center gap-1 text-[11.5px] text-slate-500 hover:text-rose-600 cursor-pointer disabled:opacity-50 px-1"
+                >
+                  <Trash2 size={12} />
+                  <span>{deleting === project.id ? 'Deleting...' : 'Delete draft'}</span>
+                </button>
+              </div>
+            ) : (
+              <ProjectCard key={project.id} project={project} onOpen={open} />
+            )
+          )}
         </div>
       ) : (
-        <div className="flex flex-col gap-3">
-          {filteredProjects.map(project => (
-            <ProjectRow key={project.id} project={project} />
-          ))}
+        <div className="table-container overflow-x-auto">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Work</th>
+                <th>Coordinator</th>
+                <th>Stage</th>
+                <th>Timeline</th>
+                <th>Quote</th>
+                <th>Status</th>
+                <th>Updated</th>
+                <th aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {filteredProjects.map(project => (
+                <ProjectRow
+                  key={project.id}
+                  project={project}
+                  onOpen={open}
+                  onDelete={p => void removeDraft(p)}
+                  deleting={deleting === project.id}
+                />
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </div>

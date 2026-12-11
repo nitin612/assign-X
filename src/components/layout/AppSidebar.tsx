@@ -17,19 +17,25 @@ export const AppSidebar: React.FC = () => {
   const { currentRoute, navigate } = useNavigation();
   const { toggleTheme, isDark } = useTheme();
   const {
-    projects,
-    notifications,
+    recentProjects,
+    unreadCount,
     mobileMenuOpen,
     setMobileMenuOpen,
     sidebarCollapsed,
     toggleSidebar,
-    logout,
+    logoutUser,
     currentUser
   } = useApp();
 
-  const displayName = currentUser?.fullName || (currentUser?.firstName ? `${currentUser.firstName} ${currentUser.lastName || ''}`.trim() : 'Alex Vance');
-  const displayEmail = currentUser?.email || 'alex.vance@apexgroup.com';
-  const displayAvatar = currentUser?.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80';
+  const displayName = currentUser?.fullName || (currentUser?.firstName ? `${currentUser.firstName} ${currentUser.lastName || ''}`.trim() : currentUser?.email || 'Your account');
+  const displayEmail = currentUser?.email || '';
+  const displayAvatar = currentUser?.avatarUrl;
+  const initials = displayName.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+  const avatar = displayAvatar ? (
+    <img src={displayAvatar} alt="" className="w-full h-full object-cover" />
+  ) : (
+    <span className="text-[11px] font-bold text-slate-800">{initials}</span>
+  );
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -42,11 +48,9 @@ export const AppSidebar: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [toggleSidebar]);
 
-  const activeWorkCount = projects.filter(
-    p => p.status === 'In Progress' || p.status === 'Awaiting Action' || p.status === 'Under Review'
-  ).length || 4;
-
-  const unreadNotificationsCount = notifications.filter(n => !n.isRead).length || 2;
+  // Requests seen in this session that are waiting on the client (quote ready or delivered).
+  const activeWorkCount = recentProjects.filter(p => p.status === 'AWAITING_PAYMENT' || p.status === 'DELIVERED').length;
+  const unreadNotificationsCount = unreadCount;
 
   // The authentic AssignX tabs from previous sidebar
   const mainNavItems = [
@@ -71,7 +75,7 @@ export const AppSidebar: React.FC = () => {
           <path d="M7 14v4a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-4" />
         </svg>
       ),
-      badge: activeWorkCount
+      badge: activeWorkCount || undefined
     },
     {
       label: 'Calendar',
@@ -103,8 +107,7 @@ export const AppSidebar: React.FC = () => {
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
         </svg>
-      ),
-      badge: 1
+      )
     },
     {
       label: 'Payments',
@@ -125,7 +128,7 @@ export const AppSidebar: React.FC = () => {
           <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
         </svg>
       ),
-      badge: unreadNotificationsCount
+      badge: unreadNotificationsCount || undefined
     }
   ];
 
@@ -154,9 +157,8 @@ export const AppSidebar: React.FC = () => {
 
   const handleLogout = () => {
     setProfileMenuOpen(false);
-    logout();
     setMobileMenuOpen(false);
-    navigate('/');
+    void logoutUser().then(() => navigate('/'));
   };
 
   const handleNavigate = (path: string) => {
@@ -371,16 +373,12 @@ export const AppSidebar: React.FC = () => {
               >
                 {/* User Info Header */}
                 <div className="flex items-center gap-2.5 p-2 rounded-xl bg-white/5 border border-white/10 mb-1">
-                  <div className="w-8 h-8 rounded-full overflow-hidden bg-[#F7E7B5] shrink-0 border border-white/30 shadow-2xs">
-                    <img
-                      src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100&auto=format&fit=crop&q=80"
-                      alt="Robert Sofia"
-                      className="w-full h-full object-cover"
-                    />
+                  <div className="w-8 h-8 rounded-full overflow-hidden bg-[#F7E7B5] shrink-0 border border-white/30 shadow-2xs flex items-center justify-center">
+                    {avatar}
                   </div>
                   <div className="flex flex-col min-w-0 flex-1 leading-tight text-left">
-                    <span className="text-[12.5px] font-bold text-white truncate">Robert Sofia</span>
-                    <span className="text-[10px] text-white/60 truncate">robert34@gmail.com</span>
+                    <span className="text-[12.5px] font-bold text-white truncate">{displayName}</span>
+                    <span className="text-[10px] text-white/60 truncate">{displayEmail}</span>
                   </div>
                 </div>
 
@@ -442,11 +440,7 @@ export const AppSidebar: React.FC = () => {
               onClick={() => setProfileMenuOpen(prev => !prev)}
             >
               <div className="w-7 h-7 rounded-full overflow-hidden bg-[#F7E7B5] flex items-center justify-center shrink-0 border border-white/30 shadow-2xs">
-                <img
-                  src={displayAvatar}
-                  alt={displayName}
-                  className="w-full h-full object-cover"
-                />
+                {avatar}
               </div>
               {!sidebarCollapsed && (
                 <>

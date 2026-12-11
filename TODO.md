@@ -1,4 +1,4 @@
-# AssignX — Client Panel Implementation Tracker & Roadmap
+# AssignX: Client Panel Implementation Tracker & Roadmap
 
 > **Product Vision**: AssignX is a managed work marketplace where clients post work they need completed, and AssignX assigns a specialized Supervisor who takes full responsibility for managing workers and delivering quality outcomes. The client never manages individual freelancers or coordinates technical teams.
 
@@ -80,12 +80,12 @@
   - [x] **Recent Activity** Section: Lightweight audit timeline.
 - [x] **2. Create New Work Flow (`src/pages/create-work/`)**
   - [x] Conversational centered column (750px max width) with thin progress bar (`Step X of 6`).
-  - [x] `Step 1 — What do you need?`: Large outcome-focused textarea + "Help me describe this" visual prompt.
-  - [x] `Step 2 — Category`: Selectable category cards (Website Dev, Mobile App, UI/UX, Graphic Design, Digital Marketing, Content, Other).
-  - [x] `Step 3 — Details`: Progressive disclosure for project title, detailed description, required features, reference links, attachments, preferred tech.
-  - [x] `Step 4 — Budget`: Radio choices (Fixed budget, Budget range with min/max, or *"I need AssignX to estimate it"*).
-  - [x] `Step 5 — Timeline`: As soon as possible, Specific deadline (date picker), Flexible.
-  - [x] `Step 6 — Review`: Formatted summary review cards with per-section "Edit" actions, "Submit Work Request", and "Save as Draft".
+  - [x] `Step 1: What do you need?`: Large outcome-focused textarea + "Help me describe this" visual prompt.
+  - [x] `Step 2: Category`: Selectable category cards (Website Dev, Mobile App, UI/UX, Graphic Design, Digital Marketing, Content, Other).
+  - [x] `Step 3: Details`: Progressive disclosure for project title, detailed description, required features, reference links, attachments, preferred tech.
+  - [x] `Step 4: Budget`: Radio choices (Fixed budget, Budget range with min/max, or *"I need AssignX to estimate it"*).
+  - [x] `Step 5: Timeline`: As soon as possible, Specific deadline (date picker), Flexible.
+  - [x] `Step 6: Review`: Formatted summary review cards with per-section "Edit" actions, "Submit Work Request", and "Save as Draft".
   - [x] `RequestSubmittedPage.tsx`: Reassuring confirmation (*"Your request is with us."*), Request ID, 4-step "What happens next" journey, "View Work" & "Back to Dashboard" buttons.
 - [x] **3. Project Detail Workspace (`src/pages/project-detail/`)**
   - [x] Project Header: Title, category, ID, status badge, progress bar, deadline, budget, supervisor chip, contextual primary action button.
@@ -129,4 +129,4 @@
 ### Phase 7: Polish, Responsiveness & Accessibility
 - [x] Test across desktop (1440px / 1280px), tablet (768px), and mobile (375-430px).
 - [x] Verify keyboard accessibility, visible focus rings, and proper ARIA labels.
-- [x] Run `npm run build` and `npm run lint` — 100% clean passes without warnings or errors.
+- [x] Run `npm run build` and `npm run lint`: 100% clean passes without warnings or errors.

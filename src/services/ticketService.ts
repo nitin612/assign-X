@@ -1,32 +1,24 @@
-/* AssignX Support & Dispute Tickets Service */
+/* Support tickets. */
+import type { SupportTicket } from '../types';
 import { apiClient } from './apiClient';
-import type { SupportTicketItem, CreateTicketPayload } from './types';
+import { mapTicket } from './mappers';
+import type { ApiTicket, CreateTicketPayload } from './types';
+
+/** Same limits the backend enforces, checked before sending. */
+export const TICKET_LIMITS = { subjectMin: 5, descriptionMin: 10 } as const;
 
 export const ticketService = {
-  /**
-   * List all support and dispute tickets for current user
-   */
-  async getTickets(): Promise<SupportTicketItem[]> {
-    const res = await apiClient.get<any>('/tickets');
-    if (Array.isArray(res)) {
-      return res;
-    }
-    return res?.data || res?.tickets || [];
+  async list(): Promise<SupportTicket[]> {
+    const res = await apiClient.get<ApiTicket[]>('/tickets');
+    return Array.isArray(res) ? res.map(mapTicket) : [];
   },
 
-  /**
-   * Create a new support ticket or dispute
-   */
-  async createTicket(payload: CreateTicketPayload): Promise<{ success: boolean; message: string; ticket: SupportTicketItem }> {
-    return apiClient.post('/tickets', payload);
+  async create(payload: CreateTicketPayload): Promise<SupportTicket> {
+    const res = await apiClient.post<{ ticket: ApiTicket }>('/tickets', payload);
+    return mapTicket(res.ticket);
   },
 
-  /**
-   * Get single ticket by ID
-   */
-  async getTicketById(id: string): Promise<SupportTicketItem> {
-    const res = await apiClient.get<any>(`/tickets/${id}`);
-    return res?.ticket || res?.data || res;
+  async get(id: string): Promise<SupportTicket> {
+    return mapTicket(await apiClient.get<ApiTicket>(`/tickets/${encodeURIComponent(id)}`));
   },
 };
-

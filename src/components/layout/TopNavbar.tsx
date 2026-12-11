@@ -15,20 +15,21 @@ import {
   Settings,
   Menu,
   X,
-  ChevronDown
+  ChevronDown,
+  LogOut
 } from 'lucide-react';
 
 export const TopNavbar: React.FC = () => {
   const { currentRoute, navigate } = useNavigation();
-  const { projects, notifications, searchQuery, setSearchQuery } = useApp();
+  const { recentProjects, unreadCount, currentUser, logoutUser, searchQuery, setSearchQuery } = useApp();
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
 
-  const activeWorkCount = projects.filter(
-    p => p.status === 'In Progress' || p.status === 'Awaiting Action' || p.status === 'Under Review'
-  ).length;
-
-  const unreadNotifications = notifications.filter(n => !n.isRead).length;
+  // Quotes waiting for the client's answer, among requests seen in this session.
+  const activeWorkCount = recentProjects.filter(p => p.status === 'AWAITING_PAYMENT' || p.status === 'DELIVERED').length;
+  const unreadNotifications = unreadCount;
+  const displayName = currentUser?.fullName || currentUser?.email || 'Your account';
+  const initials = displayName.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
   const navLinks = [
     { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
@@ -46,8 +47,7 @@ export const TopNavbar: React.FC = () => {
     {
       label: 'Messages',
       path: '/messages',
-      icon: MessageSquare,
-      badge: 1
+      icon: MessageSquare
     },
     { label: 'Payments', path: '/payments', icon: CreditCard },
     { label: 'Help & Support', path: '/support', icon: HelpCircle }
@@ -105,7 +105,7 @@ export const TopNavbar: React.FC = () => {
               <Search size={15} />
               <input
                 type="text"
-                placeholder="Search projects, milestones..."
+                placeholder="Search requests..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -136,14 +136,20 @@ export const TopNavbar: React.FC = () => {
                 className="nav-user-greeting"
                 onClick={() => setUserDropdownOpen(!userDropdownOpen)}
               >
-                <img
-                  src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80"
-                  alt="Jane Cooper"
-                  className="nav-user-avatar"
-                />
+                {currentUser?.avatarUrl ? (
+                  <img src={currentUser.avatarUrl} alt="" className="nav-user-avatar" />
+                ) : (
+                  <span
+                    className="nav-user-avatar"
+                    aria-hidden="true"
+                    style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: 700, backgroundColor: 'var(--brand-subtle)', color: 'var(--brand-primary)' }}
+                  >
+                    {initials}
+                  </span>
+                )}
                 <div className="nav-user-texts">
                   <span className="nav-user-hello">Hello!</span>
-                  <span className="nav-user-name">Jane Cooper</span>
+                  <span className="nav-user-name">{currentUser?.firstName || displayName}</span>
                 </div>
                 <ChevronDown size={14} color="var(--text-tertiary)" />
               </div>
@@ -166,8 +172,8 @@ export const TopNavbar: React.FC = () => {
                   onMouseLeave={() => setUserDropdownOpen(false)}
                 >
                   <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--border-subtle)' }}>
-                    <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>Alex Vance</div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Apex Hospitality Group</div>
+                    <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{displayName}</div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{currentUser?.email}</div>
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', padding: '4px 0' }}>
@@ -185,7 +191,7 @@ export const TopNavbar: React.FC = () => {
                       style={{ padding: '8px 12px' }}
                     >
                       <CreditCard size={15} />
-                      <span>Billing & Escrow</span>
+                      <span>Billing</span>
                     </button>
                     <button
                       className="sidebar-nav-item"
@@ -194,6 +200,14 @@ export const TopNavbar: React.FC = () => {
                     >
                       <HelpCircle size={15} />
                       <span>Help & Support</span>
+                    </button>
+                    <button
+                      className="sidebar-nav-item"
+                      onClick={() => { setUserDropdownOpen(false); void logoutUser(); }}
+                      style={{ padding: '8px 12px' }}
+                    >
+                      <LogOut size={15} />
+                      <span>Sign out</span>
                     </button>
                   </div>
                 </div>

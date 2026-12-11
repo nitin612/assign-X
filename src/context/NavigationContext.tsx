@@ -85,7 +85,9 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const navigate = (route: string) => {
     const cleanRoute = route.startsWith('/') ? route : `/${route}`;
     window.history.pushState({}, '', cleanRoute);
-    setCurrentRoute(parsePath(cleanRoute));
+    // Split off the query: parsePath expects a bare pathname.
+    const url = new URL(cleanRoute, window.location.origin);
+    setCurrentRoute(parsePath(url.pathname, url.search));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 

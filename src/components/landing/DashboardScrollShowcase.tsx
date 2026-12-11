@@ -21,7 +21,7 @@ export const DashboardScrollShowcase: React.FC = () => {
               </h2>
 
               <p className="mt-2.5 sm:mt-3 text-xs sm:text-base md:text-lg text-slate-600 dark:text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
-                See how your project is going, review completed work, approve payments, and message your project lead — all from one simple dashboard.
+                See where your project stands, review the quote, and message your Coordinator. All from one simple dashboard.
               </p>
             </div>
           }

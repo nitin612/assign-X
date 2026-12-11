@@ -1,51 +1,47 @@
-/* Deliverable Preview Modal */
-import React from 'react';
-import { X, Download, Check, AlertCircle, FileText, ExternalLink } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
-import { StatusBadge } from '../common/StatusBadge';
+/* Preview one request file. Only images are shown inline: the backend does not check file types yet
+   (BACKEND-GAPS 1.6), so other files are offered as a download instead of being rendered. */
+import React, { useEffect, useState } from 'react';
+import { Download, FileText, X } from 'lucide-react';
+import type { ProjectAttachment } from '../../types';
+import { formatBytes, formatDate } from '../../services';
+import { isPreviewable } from '../../lib/filePreview';
 
-export const DeliverablePreviewModal: React.FC = () => {
-  const { activeModal, closeModal, openModal } = useApp();
+interface DeliverablePreviewModalProps {
+  file: ProjectAttachment | null;
+  /** "You" for the client's own uploads, "Coordinator" for delivered files. */
+  uploadedBy: string;
+  fallbackDate?: string;
+  onClose: () => void;
+}
 
-  if (activeModal.type !== 'deliverable_preview' || !activeModal.payload?.deliverable) {
-    return null;
-  }
+export const DeliverablePreviewModal: React.FC<DeliverablePreviewModalProps> = ({ file, uploadedBy, fallbackDate, onClose }) => {
+  const [broken, setBroken] = useState<string | null>(null);
 
-  const { deliverable, projectId } = activeModal.payload;
+  useEffect(() => {
+    if (!file) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [file, onClose]);
 
-  const handleRequestChanges = () => {
-    closeModal();
-    if (projectId && deliverable.milestoneId) {
-      openModal('request_changes', {
-        projectId,
-        milestoneId: deliverable.milestoneId,
-        milestoneName: deliverable.milestoneName
-      });
-    }
-  };
-
-  const handleApprove = () => {
-    closeModal();
-    if (projectId && deliverable.milestoneId) {
-      openModal('approve_milestone', {
-        projectId,
-        milestoneId: deliverable.milestoneId,
-        milestoneName: deliverable.milestoneName
-      });
-    }
-  };
+  if (!file) return null;
+  const showImage = isPreviewable(file) && broken !== file.id;
 
   return (
-    <div className="modal-backdrop" onClick={closeModal}>
-      <div className="modal-dialog" style={{ maxWidth: '680px' }} onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="dp-title"
+        style={{ maxWidth: '680px' }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <h3 className="modal-title" style={{ fontSize: '16px' }}>
-              {deliverable.name}
-            </h3>
-            <StatusBadge status={deliverable.status} size="sm" />
-          </div>
-          <button className="modal-close-btn" onClick={closeModal}>
+          <h3 className="modal-title" id="dp-title" style={{ fontSize: '16px', wordBreak: 'break-all' }}>
+            {file.name}
+          </h3>
+          <button className="modal-close-btn" onClick={onClose} aria-label="Close">
             <X size={18} />
           </button>
         </div>
@@ -62,50 +58,28 @@ export const DeliverablePreviewModal: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              position: 'relative',
               marginBottom: 'var(--space-4)',
-              border: '1px solid var(--border-default)'
+              border: '1px solid var(--border-default)',
             }}
           >
-            {deliverable.thumbnailUrl ? (
+            {showImage ? (
               <img
-                src={deliverable.thumbnailUrl}
-                alt={deliverable.name}
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                src={file.url as string}
+                alt={file.name}
+                referrerPolicy="no-referrer"
+                onError={() => setBroken(file.id)}
+                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
               />
             ) : (
               <div style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
                 <FileText size={48} style={{ margin: '0 auto 8px', color: 'var(--text-tertiary)' }} />
-                <div style={{ fontSize: '14px', fontWeight: 500 }}>{deliverable.fileType} Document</div>
-                <div style={{ fontSize: '12px' }}>{deliverable.fileSize}</div>
+                <div style={{ fontSize: '14px', fontWeight: 500 }}>No preview for this file</div>
+                <div style={{ fontSize: '12px' }}>Download it to open it on your device.</div>
               </div>
-            )}
-
-            {deliverable.fileType.includes('PREVIEW') && (
-              <a
-                href="#demo"
-                onClick={(e) => e.preventDefault()}
-                style={{
-                  position: 'absolute',
-                  bottom: '12px',
-                  right: '12px',
-                  backgroundColor: 'rgba(15, 23, 42, 0.85)',
-                  color: '#FFFFFF',
-                  padding: '6px 12px',
-                  borderRadius: 'var(--radius-md)',
-                  fontSize: '12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px'
-                }}
-              >
-                <span>Launch Interactive Demo</span>
-                <ExternalLink size={12} />
-              </a>
             )}
           </div>
 
-          {/* Deliverable Metadata */}
+          {/* File details */}
           <div
             style={{
               display: 'grid',
@@ -115,44 +89,34 @@ export const DeliverablePreviewModal: React.FC = () => {
               backgroundColor: 'var(--bg-canvas)',
               borderRadius: 'var(--radius-md)',
               border: '1px solid var(--border-default)',
-              fontSize: '12px'
+              fontSize: '12px',
             }}
           >
             <div>
-              <span style={{ color: 'var(--text-muted)' }}>Milestone:</span>
-              <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{deliverable.milestoneName}</div>
+              <span style={{ color: 'var(--text-muted)' }}>Uploaded By:</span>
+              <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{uploadedBy}</div>
             </div>
             <div>
-              <span style={{ color: 'var(--text-muted)' }}>Submitted By:</span>
-              <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{deliverable.submittedBy}</div>
+              <span style={{ color: 'var(--text-muted)' }}>Date:</span>
+              <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{formatDate(file.uploadedAt ?? fallbackDate)}</div>
             </div>
             <div>
-              <span style={{ color: 'var(--text-muted)' }}>Submitted Date:</span>
-              <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{deliverable.submittedDate}</div>
-            </div>
-            <div>
-              <span style={{ color: 'var(--text-muted)' }}>File Size & Ver:</span>
-              <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{deliverable.fileSize} • {deliverable.version}</div>
+              <span style={{ color: 'var(--text-muted)' }}>Size:</span>
+              <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{formatBytes(file.sizeBytes)}</div>
             </div>
           </div>
         </div>
 
-        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => alert(`Downloading ${deliverable.name}...`)}
-          >
-            <Download size={14} /> Download Asset
+        <div className="modal-footer">
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Close
           </button>
-
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button className="btn btn-ghost btn-sm" onClick={handleRequestChanges}>
-              <AlertCircle size={14} /> Request Changes
-            </button>
-            <button className="btn btn-primary btn-sm" onClick={handleApprove}>
-              <Check size={14} /> Approve Deliverable
-            </button>
-          </div>
+          {file.url && (
+            <a href={file.url} download={file.name} target="_blank" rel="noopener noreferrer" className="btn btn-primary">
+              <Download size={14} />
+              <span>Download</span>
+            </a>
+          )}
         </div>
       </div>
     </div>

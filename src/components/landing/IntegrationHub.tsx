@@ -20,16 +20,16 @@ export const IntegrationHub: React.FC = () => {
     },
     {
       step: '02',
-      title: 'Expert Talent Assigned',
-      subtitle: 'We pick the best people for your project',
+      title: 'Experts Assigned',
+      subtitle: 'Your Coordinator picks the right experts',
       icon: Users,
       color: 'from-emerald-500 to-teal-600',
       dotColor: 'bg-emerald-500',
     },
     {
       step: '03',
-      title: 'Dedicated Supervisor Leads',
-      subtitle: 'A project lead manages the team & checks quality',
+      title: 'Your Coordinator Runs It',
+      subtitle: 'Manages the experts and checks quality',
       icon: ShieldCheck,
       color: 'from-indigo-500 to-blue-600',
       dotColor: 'bg-indigo-500',
@@ -37,23 +37,23 @@ export const IntegrationHub: React.FC = () => {
     {
       step: '04',
       title: 'Work Happens Without Bothering You',
-      subtitle: 'No meetings needed — you get daily updates instead',
+      subtitle: 'No meetings. Ask for updates in chat.',
       icon: Zap,
       color: 'from-amber-500 to-orange-500',
       dotColor: 'bg-amber-500',
     },
     {
       step: '05',
-      title: 'Your Money Is Always Protected',
-      subtitle: 'You only pay when you approve each step',
+      title: 'One Fixed Price',
+      subtitle: 'You approve the quote before you pay',
       icon: Lock,
       color: 'from-blue-500 to-indigo-600',
       dotColor: 'bg-blue-500',
     },
     {
       step: '06',
-      title: 'Review, Approve & It\'s Yours',
-      subtitle: 'See a live preview & get all your finished files',
+      title: 'Review and Get Your Files',
+      subtitle: 'Ask for revisions in chat if needed',
       icon: CheckCircle2,
       color: 'from-emerald-500 to-green-600',
       dotColor: 'bg-emerald-500',
@@ -160,7 +160,7 @@ export const IntegrationHub: React.FC = () => {
             strokeOpacity="0.8"
           />
 
-          {/* Branch: Center curve up-left -> Dedicated Supervisor */}
+          {/* Branch: Center curve up-left -> Your Coordinator */}
           <path
             d="M 720 185 C 700 110, 630 75, 545 75"
             stroke="url(#root-grad-left)"
@@ -175,7 +175,7 @@ export const IntegrationHub: React.FC = () => {
             strokeOpacity="0.75"
           />
 
-          {/* Branch: Center curve down-left -> Milestone Scrubber */}
+          {/* Branch: Center curve down-left -> Status Updates */}
           <path
             d="M 720 295 C 700 370, 630 405, 545 405"
             stroke="url(#root-grad-left)"
@@ -247,7 +247,7 @@ export const IntegrationHub: React.FC = () => {
           />
 
           {/* ── RIGHT ROOT BRANCHES ──────────────────────────────────── */}
-          {/* Main Right Trunk: Center -> Protected Escrow */}
+          {/* Main Right Trunk: Center -> Fixed Quote */}
           <path
             d="M 820 240 L 920 240"
             stroke="url(#root-grad-right)"
@@ -292,7 +292,7 @@ export const IntegrationHub: React.FC = () => {
             strokeOpacity="0.75"
           />
 
-          {/* Escrow -> Outer Branch Split */}
+          {/* Fixed Quote -> Outer Branch Split */}
           <path
             d="M 1050 240 L 1110 240"
             stroke="url(#root-grad-right)"
@@ -300,7 +300,7 @@ export const IntegrationHub: React.FC = () => {
             strokeLinecap="round"
           />
 
-          {/* Escrow branch -> Zero Overhead (upper-right) */}
+          {/* Fixed Quote branch -> Zero Overhead (upper-right) */}
           <path
             d="M 1110 240 C 1170 240, 1190 145, 1245 145"
             stroke="url(#root-grad-right)"
@@ -315,7 +315,7 @@ export const IntegrationHub: React.FC = () => {
             strokeOpacity="0.7"
           />
 
-          {/* Escrow branch -> Supervisor Channel (lower-right) */}
+          {/* Fixed Quote branch -> Coordinator Chat (lower-right) */}
           <path
             d="M 1110 240 C 1170 240, 1190 335, 1245 335"
             stroke="url(#root-grad-right)"
@@ -339,7 +339,7 @@ export const IntegrationHub: React.FC = () => {
             strokeOpacity="0.6"
           />
 
-          {/* Outer Right Tendril: Supervisor Channel -> 1-Click Approval (far edge root) */}
+          {/* Outer Right Tendril: Coordinator Chat -> Revisions (far edge root) */}
           <path
             d="M 1340 335 C 1380 335, 1400 270, 1425 250"
             stroke="url(#root-grad-right)"
@@ -419,7 +419,7 @@ export const IntegrationHub: React.FC = () => {
           </div>
         </div>
 
-        {/* Node 3: Dedicated Supervisor (Top Left Inner) */}
+        {/* Node 3: Your Coordinator (Top Left Inner) */}
         <div
           className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
           style={{ left: '36%', top: '15.5%' }}
@@ -428,11 +428,11 @@ export const IntegrationHub: React.FC = () => {
             <div className="flex items-center gap-1.5 mb-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 group-hover:scale-125 transition-transform" />
               <span className="text-[12.5px] font-semibold text-slate-900 dark:text-white tracking-tight group-hover:text-[#EE6B50] transition-colors">
-                Your Dedicated Supervisor
+                Your Coordinator
               </span>
             </div>
             <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-normal pl-3 block leading-none">
-              Manages the team for you
+              Manages the experts for you
             </span>
           </div>
         </div>
@@ -468,12 +468,12 @@ export const IntegrationHub: React.FC = () => {
               </span>
             </div>
             <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-normal pl-3 block leading-none">
-              Supervisor reviews before you do
+              Coordinator checks before you see it
             </span>
           </div>
         </div>
 
-        {/* Node 6: Milestone Scrubber (Bottom Left Inner) */}
+        {/* Node 6: Status Updates (Bottom Left Inner) */}
         <div
           className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
           style={{ left: '36%', top: '84.5%' }}
@@ -482,11 +482,11 @@ export const IntegrationHub: React.FC = () => {
             <div className="flex items-center gap-1.5 mb-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 group-hover:scale-125 transition-transform" />
               <span className="text-[12.5px] font-semibold text-slate-900 dark:text-white tracking-tight group-hover:text-[#EE6B50] transition-colors">
-                Track Every Milestone
+                Ask for Status Anytime
               </span>
             </div>
             <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-normal pl-3 block leading-none">
-              See real progress, always
+              Updates in your project chat
             </span>
           </div>
         </div>
@@ -524,12 +524,12 @@ export const IntegrationHub: React.FC = () => {
               </span>
             </div>
             <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-normal pl-3 block leading-none">
-              Save 20+ hours a week
+              Your Coordinator handles it
             </span>
           </div>
         </div>
 
-        {/* Node 9: Protected Milestone Escrow (Middle Right Trunk) */}
+        {/* Node 9: One Fixed Quote (Middle Right Trunk) */}
         <div
           className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
           style={{ left: '66%', top: '50%' }}
@@ -538,16 +538,16 @@ export const IntegrationHub: React.FC = () => {
             <div className="flex items-center gap-1.5 mb-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 group-hover:scale-125 transition-transform" />
               <span className="text-[12.5px] font-semibold text-slate-900 dark:text-white tracking-tight group-hover:text-[#EE6B50] transition-colors">
-                Pay Only on Approval
+                One Fixed Quote
               </span>
             </div>
             <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-normal pl-3 block leading-none">
-              Money held safe until you're happy
+              You approve it before you pay
             </span>
           </div>
         </div>
 
-        {/* Node 10: Supervisor Channel (Lower Right) */}
+        {/* Node 10: Coordinator Chat (Lower Right) */}
         <div
           className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
           style={{ left: '82%', top: '70%' }}
@@ -560,12 +560,12 @@ export const IntegrationHub: React.FC = () => {
               </span>
             </div>
             <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-normal pl-3 block leading-none">
-              Your supervisor, always available
+              Your Coordinator, in project chat
             </span>
           </div>
         </div>
 
-        {/* Node 11: Automated Invoicing (Bottom Right Inner) */}
+        {/* Node 11: Files in Chat (Bottom Right Inner) */}
         <div
           className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
           style={{ left: '64%', top: '84.5%' }}
@@ -574,16 +574,16 @@ export const IntegrationHub: React.FC = () => {
             <div className="flex items-center gap-1.5 mb-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-blue-500 group-hover:scale-125 transition-transform" />
               <span className="text-[12.5px] font-semibold text-slate-900 dark:text-white tracking-tight group-hover:text-[#EE6B50] transition-colors">
-                Auto Billing & Receipts
+                Files Shared in Chat
               </span>
             </div>
             <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-normal pl-3 block leading-none">
-              Invoices sent automatically
+              All your work in one place
             </span>
           </div>
         </div>
 
-        {/* Node 12: 1-Click Approval (Outer Right Flank) */}
+        {/* Node 12: Revisions in Chat (Outer Right Flank) */}
         <div
           className="absolute z-10 -translate-x-1/2 -translate-y-1/2"
           style={{ left: '94%', top: '50%' }}
@@ -592,11 +592,11 @@ export const IntegrationHub: React.FC = () => {
             <div className="flex items-center gap-1.5 mb-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 group-hover:scale-125 transition-transform" />
               <span className="text-[12.5px] font-semibold text-slate-900 dark:text-white tracking-tight group-hover:text-[#EE6B50] transition-colors">
-                Approve in One Click
+                Revisions in Chat
               </span>
             </div>
             <span className="text-[10px] text-slate-500 dark:text-zinc-400 font-normal pl-3 block leading-none">
-              Review, approve, done
+              Ask for changes, simply
             </span>
           </div>
         </div>

@@ -1,184 +1,106 @@
-/* AssignX Authentication Service */
-import { apiClient } from './apiClient';
+/* Authentication: email code sign-in, password sign-in with 2FA, refresh and sign-out. */
+import type { UserProfile } from '../types';
+import { apiClient, tokenStore } from './apiClient';
+import { mapUser } from './mappers';
 import type {
+  ApiAuthSuccess,
+  ApiLoginResponse,
+  ApiOtpPurpose,
+  ApiTwoFactorSetup,
+  ApiUser,
+  ApiVerifyCodeResponse,
   LoginPayload,
   RegisterPayload,
-  SocialLoginPayload,
   TwoFactorValidatePayload,
-  UserProfile,
 } from './types';
 
-export interface AuthSuccessResult {
-  message?: string;
-  user?: UserProfile;
-  accessToken?: string;
-  refreshToken?: string;
-  requires2FA?: boolean;
-  tempToken?: string;
-  email?: string;
+export type SignInResult =
+  | { kind: 'signed_in'; user: UserProfile }
+  | { kind: 'two_factor'; email: string; tempToken: string };
+
+export type CodeResult =
+  | { kind: 'signed_in'; user: UserProfile }
+  | { kind: 'two_factor'; email: string; tempToken: string }
+  | { kind: 'needs_registration'; email: string };
+
+function storeSession(res: ApiAuthSuccess): UserProfile {
+  tokenStore.set(res);
+  return mapUser(res.user);
 }
 
 export const authService = {
-  /**
-   * Log in with work email & password
-   */
-  async login(payload: LoginPayload): Promise<AuthSuccessResult> {
-    const data = await apiClient.post<AuthSuccessResult>('/auth/login', payload);
-
-    if (data.accessToken) {
-      apiClient.setAccessToken(data.accessToken);
+  /** Email + password. Returns a 2FA challenge when the account has 2FA on. */
+  async login(payload: LoginPayload): Promise<SignInResult> {
+    const res = await apiClient.post<ApiLoginResponse>('/auth/login', payload, { auth: false });
+    if ('requires2FA' in res && res.requires2FA) {
+      return { kind: 'two_factor', email: res.email, tempToken: res.tempToken };
     }
-    if (data.refreshToken) {
-      apiClient.setRefreshToken(data.refreshToken);
-    }
-    if (data.user) {
-      localStorage.setItem('assignx_logged_in', 'true');
-    }
-
-    return data;
+    return { kind: 'signed_in', user: storeSession(res as ApiAuthSuccess) };
   },
 
-  /**
-   * Register a new client account
-   */
-  async register(payload: RegisterPayload): Promise<AuthSuccessResult> {
-    const data = await apiClient.post<AuthSuccessResult>('/auth/register', {
-      name: payload.name || payload.fullName,
-      fullName: payload.fullName || payload.name,
-      email: payload.email,
-      password: payload.password,
-      role: payload.role || 'CLIENT',
-      ...(payload.phoneE164 ? { phoneE164: payload.phoneE164 } : {}),
-      ...(payload.dateOfBirth ? { dateOfBirth: payload.dateOfBirth } : {}),
-    });
-
-    if (data.accessToken) {
-      apiClient.setAccessToken(data.accessToken);
-    }
-    if (data.refreshToken) {
-      apiClient.setRefreshToken(data.refreshToken);
-    }
-    if (data.user) {
-      localStorage.setItem('assignx_logged_in', 'true');
-    }
-
-    return data;
+  /** Second step of a 2FA sign-in. `tempToken` comes from login() and lasts 5 minutes. */
+  async validate2FA(payload: TwoFactorValidatePayload): Promise<UserProfile> {
+    const res = await apiClient.post<ApiAuthSuccess>('/auth/2fa/validate', payload, { auth: false });
+    return storeSession(res);
   },
 
-  /**
-   * Social OAuth login (Google / GitHub)
-   */
-  async socialLogin(payload: SocialLoginPayload): Promise<AuthSuccessResult> {
-    const data = await apiClient.post<AuthSuccessResult>('/auth/social', payload);
-
-    if (data.accessToken) {
-      apiClient.setAccessToken(data.accessToken);
-    }
-    if (data.refreshToken) {
-      apiClient.setRefreshToken(data.refreshToken);
-    }
-    if (data.user) {
-      localStorage.setItem('assignx_logged_in', 'true');
-    }
-
-    return data;
+  /** Sends a 6-digit code to the email address. */
+  async requestCode(email: string, purpose: ApiOtpPurpose = 'LOGIN'): Promise<void> {
+    await apiClient.post('/auth/request-code', { email, purpose }, { auth: false });
   },
 
-  /**
-   * Request passwordless OTP code
-   */
-  async requestCode(email: string, purpose = 'LOGIN') {
-    return apiClient.post('/auth/request-code', { email, purpose });
+  /** Checks the emailed code. Signs in if the account exists, otherwise asks for registration. */
+  async verifyCode(email: string, code: string, purpose: ApiOtpPurpose = 'LOGIN'): Promise<CodeResult> {
+    const res = await apiClient.post<ApiVerifyCodeResponse>('/auth/verify-code', { email, code, purpose }, { auth: false });
+    if ('requires2FA' in res && res.requires2FA) return { kind: 'two_factor', email: res.email, tempToken: res.tempToken };
+    if (res.userExists) return { kind: 'signed_in', user: storeSession(res as ApiAuthSuccess) };
+    return { kind: 'needs_registration', email: res.email ?? email };
   },
 
-  /**
-   * Verify passwordless OTP code
-   */
-  async verifyCode(email: string, code: string, purpose = 'LOGIN') {
-    const data = await apiClient.post<any>('/auth/verify-code', { email, code, purpose });
-    if (data.accessToken) {
-      apiClient.setAccessToken(data.accessToken);
-    }
-    if (data.refreshToken) {
-      apiClient.setRefreshToken(data.refreshToken);
-    }
-    return data;
+  /** Creates a client account and signs in. */
+  async register(payload: Omit<RegisterPayload, 'role'>): Promise<UserProfile> {
+    const res = await apiClient.post<ApiAuthSuccess>('/auth/register', { ...payload, role: 'CLIENT' }, { auth: false });
+    return storeSession(res);
   },
 
-  /**
-   * Request password reset instructions
-   */
-  async forgotPassword(email: string) {
-    return apiClient.post<{ success: boolean; message: string }>('/auth/forgot-password', { email });
+  async forgotPassword(email: string): Promise<void> {
+    await apiClient.post('/auth/forgot-password', { email }, { auth: false });
   },
 
-  /**
-   * Reset password with reset token
-   */
-  async resetPassword(token: string, newPassword: string) {
-    return apiClient.post<{ success: boolean; message: string }>('/auth/reset-password', {
-      token,
-      newPassword,
-      confirmPassword: newPassword,
-    });
+  async resetPassword(token: string, newPassword: string): Promise<void> {
+    await apiClient.post('/auth/reset-password', { token, newPassword }, { auth: false });
   },
 
-  /**
-   * Setup 2FA TOTP (generate secret and QR URL)
-   */
-  async setup2FA() {
-    return apiClient.post<{ secret: string; otpauthUrl: string; qrCodeUrl?: string }>('/auth/2fa/setup');
+  /** Starts 2FA setup. Draw the QR from `otpAuthUrl` locally; never send it to a third party. */
+  async setup2FA(): Promise<ApiTwoFactorSetup> {
+    const res = await apiClient.post<ApiTwoFactorSetup>('/auth/2fa/setup');
+    return { secret: res.secret, otpAuthUrl: res.otpAuthUrl };
   },
 
-  /**
-   * Enable 2FA by verifying 6-digit TOTP code
-   */
-  async enable2FA(code: string) {
-    return apiClient.post<{ success: boolean; backupCodes: string[]; message: string }>('/auth/2fa/enable', {
-      code,
-    });
+  async enable2FA(code: string): Promise<string[]> {
+    const res = await apiClient.post<{ backupCodes?: string[] }>('/auth/2fa/enable', { code });
+    return res.backupCodes ?? [];
   },
 
-  /**
-   * Validate 2FA code during login challenge
-   */
-  async validate2FA(payload: TwoFactorValidatePayload): Promise<AuthSuccessResult> {
-    const data = await apiClient.post<AuthSuccessResult>('/auth/2fa/validate', payload);
-
-    if (data.accessToken) {
-      apiClient.setAccessToken(data.accessToken);
-    }
-    if (data.refreshToken) {
-      apiClient.setRefreshToken(data.refreshToken);
-    }
-    if (data.user) {
-      localStorage.setItem('assignx_logged_in', 'true');
-    }
-
-    return data;
+  /** The signed-in user, or null when there is no valid session. */
+  async me(): Promise<UserProfile | null> {
+    if (!tokenStore.access && !tokenStore.refresh) return null;
+    const user = await apiClient.get<ApiUser>('/auth/me');
+    return mapUser(user);
   },
 
-  /**
-   * Invalidate session and revoke refresh token
-   */
-  async logout() {
-    const refreshToken = apiClient.getRefreshToken();
+  async logout(): Promise<void> {
+    const refreshToken = tokenStore.refresh;
     try {
-      if (refreshToken) {
-        await apiClient.post('/auth/logout', { refreshToken });
-      }
+      if (refreshToken) await apiClient.post('/auth/logout', { refreshToken }, { auth: false });
     } catch {
-      // Ignore network errors on logout
+      /* the token is cleared locally either way */
     } finally {
-      apiClient.clearTokens();
+      tokenStore.clear();
     }
   },
 
-  /**
-   * Check if user is currently authenticated
-   */
-  isAuthenticated(): boolean {
-    return Boolean(apiClient.getAccessToken());
+  hasSession(): boolean {
+    return Boolean(tokenStore.access || tokenStore.refresh);
   },
 };
-

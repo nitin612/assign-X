@@ -1,197 +1,127 @@
-/* AssignX Client Panel Types */
+/* AssignX client app types. These follow the backend contract; see services/types.ts for the wire shapes. */
 
-export type WorkCategory =
-  | 'Website Development'
-  | 'Mobile App Development'
-  | 'UI/UX Design'
-  | 'Video Editing'
-  | 'AI & Automation'
-  | 'Graphic Design'
-  | 'Digital Marketing'
-  | 'Content Writing'
-  | 'Other';
+import type { ApiProjectStatus, ApiWorkCategory } from '../services/types';
+import type { Budget } from '../lib/budget';
 
-export type ProjectStatus =
-  | 'In Progress'
-  | 'Awaiting Action'
-  | 'Completed'
-  | 'Under Review'
-  | 'Upcoming'
-  | 'Cancelled';
+/** Backend enum values. Labels come from GET /work/categories, with a local fallback. */
+export type WorkCategory = ApiWorkCategory;
 
-export type MilestoneStatus =
-  | 'Upcoming'
-  | 'In Progress'
-  | 'Submitted'
-  | 'Changes Requested'
-  | 'Approved'
-  | 'Paid';
+/** Backend enum values. UNDER_REVIEW means the request is waiting for a quote. */
+export type ProjectStatus = ApiProjectStatus;
 
-export type PaymentStatus =
-  | 'Paid'
-  | 'Pending'
-  | 'Upcoming'
-  | 'Refunded';
-
-export interface Supervisor {
-  id: string;
-  name: string;
-  role: string;
-  specialization: string;
-  rating: number;
-  reviewsCount: number;
-  avatar: string;
-  status: 'Available' | 'In Meeting' | 'Busy';
-  responseTime: string;
-  email: string;
-  phone?: string;
-  bio?: string;
-}
-
-export interface Task {
-  id: string;
-  name: string;
-  status: 'Completed' | 'In Progress' | 'Upcoming';
-  expectedDate: string;
-  progress: number;
-}
-
-export interface Phase {
-  id: string;
-  name: string;
-  status: 'Completed' | 'In Progress' | 'Upcoming';
-  tasks: Task[];
-  completedDate?: string;
-}
-
-export interface Deliverable {
-  id: string;
-  name: string;
-  milestoneId: string;
-  milestoneName: string;
-  fileType: string;
-  fileSize: string;
-  fileUrl?: string;
-  thumbnailUrl?: string;
-  submittedDate: string;
-  submittedBy: string;
-  status: 'Pending Review' | 'Approved' | 'Changes Requested';
-  version: string;
-  feedback?: string;
-}
-
-export interface Milestone {
-  id: string;
-  name: string;
+export interface Category {
+  value: WorkCategory;
+  label: string;
   description: string;
-  amount: number;
-  dueDate: string;
-  status: MilestoneStatus;
-  deliverablesCount: number;
-  deliverableIds: string[];
-  approvalStatus: 'Pending Client Action' | 'Approved' | 'In Review' | 'Changes Requested' | 'Not Started';
-  actionRequired?: {
-    type: 'approve' | 'review' | 'pay' | 'feedback';
-    label: string;
-    deadline?: string;
-  };
+  icon: string;
+  color: string;
+  bgColor: string;
 }
 
-export interface ProjectFile {
+/** Money is always integer minor units (paise for INR). */
+export interface Money {
+  amountMinor: number;
+  currency: 'INR';
+}
+
+export interface ProjectAttachment {
   id: string;
   name: string;
-  type: 'deliverable' | 'my_upload' | 'supervisor_upload' | 'document';
-  uploadedBy: string;
-  uploadedDate: string;
-  size: string;
-  url?: string;
+  type: string;
+  sizeBytes: number;
+  url: string | null;
+  uploadedAt?: string;
 }
 
-export interface ProjectAction {
-  title: string;
-  description: string;
-  type: 'approve' | 'review' | 'pay' | 'info';
-  milestoneId?: string;
-  deadline?: string;
-}
-
-export interface ProjectActivity {
-  id: string;
-  type: 'milestone' | 'supervisor' | 'deliverable' | 'payment' | 'comment';
-  title: string;
-  description: string;
-  timestamp: string;
-  author: string;
-  authorRole?: string;
+export interface Quote {
+  price: Money;
+  expiresAt?: string;
+  note?: string;
 }
 
 export interface Project {
   id: string;
-  projectCode?: string;
+  projectCode: string;
   title: string;
   category: WorkCategory;
-  description: string;
   status: ProjectStatus;
-  progress: number;
-  supervisor: Supervisor;
-  currentPhase: string;
-  deadline: string;
-  startDate: string;
-  budget: number;
-  paidAmount: number;
-  currentMilestone: string;
-  nextAction?: ProjectAction;
-  milestones: Milestone[];
-  phases: Phase[];
-  deliverables: Deliverable[];
-  files: ProjectFile[];
-  activities: ProjectActivity[];
-  coverImage?: string;
-  lastActivity: string;
+  outcomeDescription: string;
+  detailedDescription?: string;
+  requiredFeatures: string[];
+  referenceLinks: string[];
+  preferredTech?: string;
+  additionalNotes?: string;
+  timelineType?: 'asap' | 'deadline' | 'flexible';
+  deadlineDate?: string;
+  deadlineText?: string;
+  attachments: ProjectAttachment[];
+  /** What the client said they can pay. Amounts in paise. Undefined if none was given. */
+  budget?: Budget;
+  /** Present only once AssignX has quoted. Clients only ever see the total. */
+  quote?: Quote;
+  createdAt: string;
+  updatedAt: string;
 }
 
-export interface Message {
+/* ---------- Chat ---------- */
+
+export type MessageStatus = 'sending' | 'sent' | 'in_review' | 'blocked' | 'held' | 'removed' | 'failed';
+
+export interface ChatAttachment {
   id: string;
-  projectId: string;
-  projectTitle: string;
-  sender: 'client' | 'supervisor';
-  senderName: string;
-  senderAvatar?: string;
-  content: string;
-  timestamp: string;
-  dateGroup: string;
-  attachments?: {
-    name: string;
-    size: string;
-    type: string;
-  }[];
-  isRead: boolean;
+  name: string;
+  type: string;
+  sizeBytes: number;
 }
 
-export interface PaymentRecord {
+export interface ChatMessage {
   id: string;
-  invoiceNumber: string;
   projectId: string;
-  projectTitle: string;
-  milestoneName: string;
-  amount: number;
-  date: string;
-  method: string;
-  status: PaymentStatus;
-  invoiceUrl?: string;
+  kind: 'message' | 'system';
+  /** "You", "Coordinator", "Design Expert", "AssignX". Never a person's name. */
+  senderLabel: string;
+  senderRole: 'client' | 'coordinator' | 'expert' | 'support' | 'system';
+  isOwn: boolean;
+  body: string;
+  status: MessageStatus;
+  heldReason?: 'contact_details' | 'identity_reveal' | 'screening_unavailable';
+  clientMessageId?: string;
+  attachments: ChatAttachment[];
+  createdAt: string;
 }
+
+/* ---------- Account ---------- */
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  fullName: string;
+  firstName?: string;
+  lastName?: string;
+  phoneE164?: string;
+  avatarUrl?: string;
+  designation?: string;
+  department?: string;
+  timezone?: string;
+  twoFactorEnabled: boolean;
+  createdAt?: string;
+}
+
+export type NotificationCategory = 'work' | 'messages' | 'payments' | 'approvals' | 'system';
 
 export interface NotificationItem {
   id: string;
-  category: 'all' | 'work' | 'messages' | 'payments' | 'approvals' | 'system';
+  category: NotificationCategory;
   title: string;
   message: string;
   projectId?: string;
   projectTitle?: string;
-  timestamp: string;
+  createdAt: string;
   isRead: boolean;
   actionRoute?: string;
 }
+
+export type TicketStatus = 'Open' | 'Under Investigation' | 'Resolved';
 
 export interface SupportTicket {
   id: string;
@@ -199,11 +129,13 @@ export interface SupportTicket {
   projectId?: string;
   projectTitle?: string;
   issueType: string;
-  status: 'Open' | 'Under Investigation' | 'Resolved';
-  lastUpdated: string;
+  status: TicketStatus;
   createdAt: string;
+  updatedAt: string;
   description: string;
 }
+
+/* ---------- Create work ---------- */
 
 export interface NewWorkRequest {
   outcomeDescription: string;
@@ -212,20 +144,9 @@ export interface NewWorkRequest {
   detailedDescription: string;
   requiredFeatures: string[];
   referenceLinks: string[];
-  attachments: string[];
-  attachmentsData?: Array<{
-    fileName: string;
-    fileUrl: string;
-    fileType: string;
-    fileSize: number;
-  }>;
+  attachments: ProjectAttachment[];
   preferredTech?: string;
   additionalNotes?: string;
-  budgetType: 'fixed' | 'range' | 'estimate';
-  budgetMin?: number;
-  budgetMax?: number;
-  budgetFixed?: number;
-  currency: string;
   timelineType: 'asap' | 'deadline' | 'flexible';
   deadlineDate?: string;
 }

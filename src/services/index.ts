@@ -1,9 +1,11 @@
-/* AssignX Services Unified Export */
+/* AssignX services */
 export * from './types';
 export * from './apiClient';
+export * from './mappers';
 export * from './authService';
 export * from './userService';
 export * from './notificationService';
 export * from './ticketService';
 export * from './workService';
-
+export * from './chatService';
+export * from './realtime';
