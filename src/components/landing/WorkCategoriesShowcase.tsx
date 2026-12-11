@@ -16,10 +16,10 @@ import {
   Bot,
   Palette,
   GraduationCap,
-  Layers
+  Layers,
+  UserRound
 } from 'lucide-react';
 import { useNavigation } from '../../context/NavigationContext';
-import { useApp } from '../../context/AppContext';
 import { Tabs } from '../ui/tabs';
 
 interface CategoryData {
@@ -33,8 +33,6 @@ interface CategoryData {
   doerName: string;
   doerRole: string;
   doerMetric: string;
-  doerAvatar: string;
-  userAvatar: string;
   userPrompt: string;
   doerStatus: string;
   doerActionTool: string;
@@ -44,11 +42,10 @@ interface CategoryData {
     title: string;
     tag: string;
     assignee: string;
-    avatar: string;
     status: 'Done' | 'In Progress' | 'Review' | 'Queued';
     statusBg: string;
     statusText: string;
-    escrow: string;
+    qaCheck: string;
   }[];
 }
 
@@ -60,13 +57,11 @@ const CATEGORIES: CategoryData[] = [
     headingPrefix: 'Websites, web apps and online platforms.',
     highlightWord: 'Done.',
     description:
-      'Skilled developers build your website or web app from start to finish — while a project supervisor checks the quality at every step so you don\'t have to.',
+      'Skilled developers build your website or web app from start to finish. Your Coordinator checks the quality at every step, so you don\'t have to.',
     projectTitle: 'Online Business Platform Build',
-    doerName: 'Marcus Vance',
-    doerRole: 'Lead Web Developer',
-    doerMetric: '99% of work approved first time',
-    doerAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
-    userAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&auto=format&fit=crop&q=80',
+    doerName: 'Web Development Expert',
+    doerRole: 'Web Development Expert',
+    doerMetric: 'Work checked by your Coordinator',
     userPrompt: 'Build a login system, payment subscriptions & a database for our app.',
     doerStatus: 'Processing your request',
     doerActionTool: 'Vercel / GitHub',
@@ -76,42 +71,38 @@ const CATEGORIES: CategoryData[] = [
       {
         title: 'User Login & Permissions Setup',
         tag: 'Backend',
-        assignee: 'Marcus V.',
-        avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Web Expert',
         status: 'Done',
         statusBg: 'bg-emerald-500 text-white',
         statusText: 'Completed',
-        escrow: '$750'
+        qaCheck: 'Passed'
       },
       {
         title: 'Payment System & Billing Setup',
         tag: 'Payments',
-        assignee: 'Marcus V.',
-        avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Web Expert',
         status: 'In Progress',
         statusBg: 'bg-amber-400 text-slate-950 font-medium',
         statusText: 'In Progress',
-        escrow: '$950'
+        qaCheck: 'Not yet'
       },
       {
         title: 'Interactive Dashboard & Analytics',
         tag: 'Frontend',
-        assignee: 'Elena R.',
-        avatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Frontend Expert',
         status: 'Review',
         statusBg: 'bg-indigo-500 text-white',
         statusText: 'In Review',
-        escrow: '$800'
+        qaCheck: 'Checking'
       },
       {
         title: 'Auto-Deploy & Security Review',
         tag: 'Launch',
-        assignee: 'Supervisor',
-        avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Coordinator',
         status: 'Queued',
         statusBg: 'bg-slate-300 text-slate-700',
         statusText: 'Pending',
-        escrow: '$500'
+        qaCheck: 'Not yet'
       }
     ]
   },
@@ -122,13 +113,11 @@ const CATEGORIES: CategoryData[] = [
     headingPrefix: 'iPhone, Android and cross-platform apps.',
     highlightWord: 'Done.',
     description:
-      'Expert app developers build smooth, beautiful mobile apps for both iPhone and Android — ready to publish on the App Store and Google Play.',
+      'Expert app developers build smooth, beautiful mobile apps for both iPhone and Android, ready to publish on the App Store and Google Play.',
     projectTitle: 'Health & Fitness Mobile App v2',
-    doerName: 'Elena Rostova',
-    doerRole: 'Senior App Developer',
-    doerMetric: '42 apps published to stores',
-    doerAvatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=120&auto=format&fit=crop&q=80',
-    userAvatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&auto=format&fit=crop&q=80',
+    doerName: 'Mobile App Expert',
+    doerRole: 'Mobile App Expert',
+    doerMetric: 'Work checked by your Coordinator',
     userPrompt: 'Build a fitness tracker that syncs with Apple Health & works offline.',
     doerStatus: 'Processing your request',
     doerActionTool: 'Apple TestFlight',
@@ -138,42 +127,38 @@ const CATEGORIES: CategoryData[] = [
       {
         title: 'Health Data Sync (Apple & Google)',
         tag: 'Health',
-        assignee: 'Elena R.',
-        avatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=80&auto=format&fit=crop&q=80',
+        assignee: 'App Expert',
         status: 'Done',
         statusBg: 'bg-emerald-500 text-white',
         statusText: 'Completed',
-        escrow: '$1,200'
+        qaCheck: 'Passed'
       },
       {
         title: 'Offline Mode (Works Without Internet)',
         tag: 'Core',
-        assignee: 'Elena R.',
-        avatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=80&auto=format&fit=crop&q=80',
+        assignee: 'App Expert',
         status: 'In Progress',
         statusBg: 'bg-amber-400 text-slate-950 font-medium',
         statusText: 'In Progress',
-        escrow: '$850'
+        qaCheck: 'Not yet'
       },
       {
         title: 'Notifications & In-App Links',
         tag: 'Engagement',
-        assignee: 'Kian P.',
-        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=80&auto=format&fit=crop&q=80',
+        assignee: 'App Expert',
         status: 'Review',
         statusBg: 'bg-indigo-500 text-white',
         statusText: 'In Review',
-        escrow: '$600'
+        qaCheck: 'Checking'
       },
       {
         title: 'App Store Submission & Approval',
         tag: 'Launch',
-        assignee: 'Supervisor',
-        avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Coordinator',
         status: 'Queued',
         statusBg: 'bg-slate-300 text-slate-700',
         statusText: 'Pending',
-        escrow: '$450'
+        qaCheck: 'Not yet'
       }
     ]
   },
@@ -186,11 +171,9 @@ const CATEGORIES: CategoryData[] = [
     description:
       'AI experts build smart chatbots, virtual assistants, and automated tools that understand your data and help your customers or team 24/7.',
     projectTitle: 'AI-Powered Customer Support & Sales Bot',
-    doerName: 'Dr. Kian Patel',
+    doerName: 'AI Expert',
     doerRole: 'AI Expert',
-    doerMetric: '50+ smart bots built & running',
-    doerAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&auto=format&fit=crop&q=80',
-    userAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
+    doerMetric: 'Work checked by your Coordinator',
     userPrompt: 'Build a smart assistant that reads our documents and answers questions on Slack.',
     doerStatus: 'Processing your request',
     doerActionTool: 'AI Tools',
@@ -200,42 +183,38 @@ const CATEGORIES: CategoryData[] = [
       {
         title: 'Smart Search Through Your Documents',
         tag: 'Knowledge',
-        assignee: 'Dr. Kian',
-        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=80&auto=format&fit=crop&q=80',
+        assignee: 'AI Expert',
         status: 'Done',
         statusBg: 'bg-emerald-500 text-white',
         statusText: 'Completed',
-        escrow: '$1,400'
+        qaCheck: 'Passed'
       },
       {
         title: 'Auto-Responding Smart Assistant',
         tag: 'AI Brain',
-        assignee: 'Dr. Kian',
-        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=80&auto=format&fit=crop&q=80',
+        assignee: 'AI Expert',
         status: 'In Progress',
         statusBg: 'bg-amber-400 text-slate-950 font-medium',
         statusText: 'In Progress',
-        escrow: '$1,100'
+        qaCheck: 'Not yet'
       },
       {
         title: 'Accuracy Checks & Safety Filters',
         tag: 'Quality',
-        assignee: 'Marcus V.',
-        avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80&auto=format&fit=crop&q=80',
+        assignee: 'AI Expert',
         status: 'Review',
         statusBg: 'bg-indigo-500 text-white',
         statusText: 'In Review',
-        escrow: '$700'
+        qaCheck: 'Checking'
       },
       {
         title: 'Slack Bot & Live Notifications',
         tag: 'Connection',
-        assignee: 'Supervisor',
-        avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Coordinator',
         status: 'Queued',
         statusBg: 'bg-slate-300 text-slate-700',
         statusText: 'Pending',
-        escrow: '$600'
+        qaCheck: 'Not yet'
       }
     ]
   },
@@ -246,13 +225,11 @@ const CATEGORIES: CategoryData[] = [
     headingPrefix: 'Beautiful designs and app layouts.',
     highlightWord: 'Done.',
     description:
-      'Talented designers create stunning app and website designs — from the first sketch to a clickable prototype you can share with your team.',
+      'Talented designers create stunning app and website designs, from the first sketch to a clickable prototype you can share with your team.',
     projectTitle: 'Banking App & Website Redesign',
-    doerName: 'Sophia Lindqvist',
-    doerRole: 'Lead App Designer',
-    doerMetric: 'Top 1% Design Community Creator',
-    doerAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
-    userAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&auto=format&fit=crop&q=80',
+    doerName: 'Design Expert',
+    doerRole: 'Design Expert',
+    doerMetric: 'Work checked by your Coordinator',
     userPrompt: 'Design a modern banking app with dark and light mode.',
     doerStatus: 'Processing your request',
     doerActionTool: 'Figma Design Tool',
@@ -262,42 +239,38 @@ const CATEGORIES: CategoryData[] = [
       {
         title: 'Color Palette, Fonts & Style Guide',
         tag: 'Style',
-        assignee: 'Sophia L.',
-        avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Design Expert',
         status: 'Done',
         statusBg: 'bg-emerald-500 text-white',
         statusText: 'Completed',
-        escrow: '$850'
+        qaCheck: 'Passed'
       },
       {
         title: 'Clickable App Preview You Can Try',
         tag: 'Prototype',
-        assignee: 'Sophia L.',
-        avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Design Expert',
         status: 'In Progress',
         statusBg: 'bg-amber-400 text-slate-950 font-medium',
         statusText: 'In Progress',
-        escrow: '$1,200'
+        qaCheck: 'Not yet'
       },
       {
         title: 'Tablet & Phone Screen Designs',
         tag: 'Layout',
-        assignee: 'Elena R.',
-        avatar: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Design Expert',
         status: 'Review',
         statusBg: 'bg-indigo-500 text-white',
         statusText: 'In Review',
-        escrow: '$750'
+        qaCheck: 'Checking'
       },
       {
         title: 'Ready-to-Build Files for Developers',
         tag: 'Handoff',
-        assignee: 'Supervisor',
-        avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Coordinator',
         status: 'Queued',
         statusBg: 'bg-slate-300 text-slate-700',
         statusText: 'Pending',
-        escrow: '$400'
+        qaCheck: 'Not yet'
       }
     ]
   },
@@ -308,13 +281,11 @@ const CATEGORIES: CategoryData[] = [
     headingPrefix: 'Research papers, data work and studies.',
     highlightWord: 'Done.',
     description:
-      'Academic experts help with research papers, data analysis, charts, and formatted documents — everything you need to submit polished, professional work.',
+      'Academic experts help with research papers, data analysis, charts, and formatted documents. Everything you need to submit polished, professional work.',
     projectTitle: 'Economic Research & Data Analysis Paper',
-    doerName: 'Prof. Arthur P.',
+    doerName: 'Research Expert',
     doerRole: 'Research Expert',
-    doerMetric: 'Ph.D. Economics • 100% On-Time',
-    doerAvatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=120&auto=format&fit=crop&q=80',
-    userAvatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=120&auto=format&fit=crop&q=80',
+    doerMetric: 'Work checked by your Coordinator',
     userPrompt: 'Analyze our data with statistical models and write a formatted research paper.',
     doerStatus: 'Processing your request',
     doerActionTool: 'Data Analysis Tools',
@@ -324,42 +295,38 @@ const CATEGORIES: CategoryData[] = [
       {
         title: 'Dataset Cleaning & Outlier Removal',
         tag: 'Data Prep',
-        assignee: 'Arthur P.',
-        avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Research Expert',
         status: 'Done',
         statusBg: 'bg-emerald-500 text-white',
         statusText: 'Completed',
-        escrow: '$400'
+        qaCheck: 'Passed'
       },
       {
         title: 'Statistical Analysis & Code',
         tag: 'Analysis',
-        assignee: 'Arthur P.',
-        avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Research Expert',
         status: 'In Progress',
         statusBg: 'bg-amber-400 text-slate-950 font-medium',
         statusText: 'In Progress',
-        escrow: '$650'
+        qaCheck: 'Not yet'
       },
       {
         title: 'Literature Review & Citation Cross-check',
         tag: 'Review',
-        assignee: 'Arthur P.',
-        avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Research Expert',
         status: 'Review',
         statusBg: 'bg-indigo-500 text-white',
         statusText: 'In Review',
-        escrow: '$500'
+        qaCheck: 'Checking'
       },
       {
         title: 'Final Formatted PDF & Review',
         tag: 'Final Check',
-        assignee: 'Supervisor',
-        avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Coordinator',
         status: 'Queued',
         statusBg: 'bg-slate-300 text-slate-700',
         statusText: 'Pending',
-        escrow: '$350'
+        qaCheck: 'Not yet'
       }
     ]
   },
@@ -370,13 +337,11 @@ const CATEGORIES: CategoryData[] = [
     headingPrefix: 'Any custom project or special request.',
     highlightWord: 'Done.',
     description:
-      'Have something unique in mind? Just describe it. We\'ll match you with the right expert and keep your money safe until the work is approved.',
+      'Have something unique in mind? Just describe it. Your Coordinator sends one fixed quote, then matches you with the right expert.',
     projectTitle: 'Custom Server Move & Security Upgrade',
-    doerName: 'David Chen',
-    doerRole: 'Server & Cloud Expert',
-    doerMetric: 'Certified Cloud Professional',
-    doerAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120&auto=format&fit=crop&q=80',
-    userAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120&auto=format&fit=crop&q=80',
+    doerName: 'Cloud Expert',
+    doerRole: 'Cloud Expert',
+    doerMetric: 'Work checked by your Coordinator',
     userPrompt: 'Move our servers to a new provider without any downtime.',
     doerStatus: 'Processing your request',
     doerActionTool: 'Server Tools',
@@ -386,42 +351,38 @@ const CATEGORIES: CategoryData[] = [
       {
         title: 'Automated Server Setup',
         tag: 'Setup',
-        assignee: 'David C.',
-        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Cloud Expert',
         status: 'Done',
         statusBg: 'bg-emerald-500 text-white',
         statusText: 'Completed',
-        escrow: '$1,300'
+        qaCheck: 'Passed'
       },
       {
         title: 'Database Transfer (Zero Data Loss)',
         tag: 'Database',
-        assignee: 'David C.',
-        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Cloud Expert',
         status: 'In Progress',
         statusBg: 'bg-amber-400 text-slate-950 font-medium',
         statusText: 'In Progress',
-        escrow: '$1,600'
+        qaCheck: 'Not yet'
       },
       {
         title: 'Web Address & Security Setup',
         tag: 'Security',
-        assignee: 'David C.',
-        avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Cloud Expert',
         status: 'Review',
         statusBg: 'bg-indigo-500 text-white',
         statusText: 'In Review',
-        escrow: '$800'
+        qaCheck: 'Checking'
       },
       {
         title: 'Final Review & Documentation',
         tag: 'Review',
-        assignee: 'Supervisor',
-        avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=80&auto=format&fit=crop&q=80',
+        assignee: 'Coordinator',
         status: 'Queued',
         statusBg: 'bg-slate-300 text-slate-700',
         statusText: 'Pending',
-        escrow: '$550'
+        qaCheck: 'Not yet'
       }
     ]
   }
@@ -429,11 +390,9 @@ const CATEGORIES: CategoryData[] = [
 
 export const WorkCategoriesShowcase: React.FC = () => {
   const { navigate } = useNavigation();
-  const { login } = useApp();
   const [activeView, setActiveView] = useState<'table' | 'gantt' | 'kanban'>('table');
 
   const handleAuthAndNavigate = (targetPath: string = '/dashboard') => {
-    login();
     navigate(targetPath);
   };
 
@@ -568,7 +527,7 @@ export const WorkCategoriesShowcase: React.FC = () => {
                           <span>Project Steps</span>
                         </div>
                         <div className="col-span-3">Status</div>
-                        <div className="col-span-3 text-right">Protected Pay</div>
+                        <div className="col-span-3 text-right">QA check</div>
                       </div>
 
                       {/* Interactive Rows with Left Coral Border Accent */}
@@ -606,10 +565,10 @@ export const WorkCategoriesShowcase: React.FC = () => {
                               </span>
                             </div>
 
-                            {/* Escrow Value */}
+                            {/* Coordinator QA Check */}
                             <div className="col-span-3 text-right">
                               <span className="text-[10.5px] sm:text-[11px] font-semibold text-slate-900 dark:text-white font-mono">
-                                {row.escrow}
+                                {row.qaCheck}
                               </span>
                             </div>
                           </div>
@@ -627,11 +586,9 @@ export const WorkCategoriesShowcase: React.FC = () => {
                     {/* Doer Top Profile Header */}
                     <div className="flex items-center gap-2 pb-2 border-b border-slate-200 dark:border-white/10">
                       <div className="relative">
-                        <img
-                          className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover border border-white dark:border-white/20 shadow-xs"
-                          src={category.doerAvatar}
-                          alt={category.doerName}
-                        />
+                        <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border border-white dark:border-white/20 shadow-xs bg-orange-50 dark:bg-white/10 text-[#EE6B50] flex items-center justify-center">
+                          <category.icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                        </div>
                         <span className="absolute bottom-0 right-0 w-2 h-2 bg-emerald-500 border border-white dark:border-[#0A0A0E] rounded-full" />
                       </div>
 
@@ -650,20 +607,16 @@ export const WorkCategoriesShowcase: React.FC = () => {
                         <div className="bg-[#FFE8E2] dark:bg-[#2A1815] text-slate-900 dark:text-orange-100 rounded-xl rounded-tr-xs p-1.5 sm:p-2 text-[10px] sm:text-[10.5px] font-normal leading-relaxed shadow-2xs max-w-[85%] border border-[#FA795C]/20">
                           {category.userPrompt}
                         </div>
-                        <img
-                          className="w-4 h-4 rounded-full object-cover shrink-0 border border-white dark:border-white/20 shadow-2xs"
-                          src={category.userAvatar}
-                          alt="User"
-                        />
+                        <div className="w-4 h-4 rounded-full shrink-0 border border-white dark:border-white/20 shadow-2xs bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-300 flex items-center justify-center">
+                          <UserRound className="w-2.5 h-2.5" />
+                        </div>
                       </div>
 
                       {/* Doer Response & Live Action Badge */}
                       <div className="flex items-start gap-1.5 pt-0.5">
-                        <img
-                          className="w-4 h-4 rounded-full object-cover shrink-0 border border-white dark:border-white/20 shadow-2xs mt-0.5"
-                          src={category.doerAvatar}
-                          alt="Doer"
-                        />
+                        <div className="w-4 h-4 rounded-full shrink-0 border border-white dark:border-white/20 shadow-2xs mt-0.5 bg-orange-50 dark:bg-white/10 text-[#EE6B50] flex items-center justify-center">
+                          <category.icon className="w-2.5 h-2.5" />
+                        </div>
                         <div className="flex-1 min-w-0">
                           <p className="text-[9px] sm:text-[9.5px] font-medium text-slate-600 dark:text-slate-300 mb-1 flex items-center gap-1">
                             <span>{category.doerStatus}</span>
@@ -720,7 +673,7 @@ export const WorkCategoriesShowcase: React.FC = () => {
             Tell us what you need. We get it done.
           </h2>
           <p className="mt-2 sm:mt-4 text-xs sm:text-base md:text-lg text-slate-600 dark:text-slate-300 max-w-[560px] mx-auto leading-relaxed font-normal px-2">
-            Whether it's a website, mobile app, AI chatbot, design, or research — just describe your project and our experts will build it for you.
+            Whether it's a website, mobile app, AI chatbot, design, or research, just describe your project and our experts will build it for you.
           </p>
         </div>
 

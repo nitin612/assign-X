@@ -77,12 +77,12 @@ const DummyContent = ({ title }: { title?: string }) => {
       </div>
       <div className="grid grid-cols-3 gap-3 my-auto">
         <div className="h-16 sm:h-24 bg-white/5 rounded-lg border border-white/5 p-3 flex flex-col justify-between">
-          <span className="text-xs font-semibold text-slate-300">Milestones</span>
+          <span className="text-xs font-semibold text-slate-300">Quality checks</span>
           <span className="text-lg sm:text-2xl font-bold text-emerald-400">100% Verified</span>
         </div>
         <div className="h-16 sm:h-24 bg-white/5 rounded-lg border border-white/5 p-3 flex flex-col justify-between">
-          <span className="text-xs font-semibold text-slate-300">Escrow Protected</span>
-          <span className="text-lg sm:text-2xl font-bold text-orange-400">$4,850</span>
+          <span className="text-xs font-semibold text-slate-300">Fixed quote</span>
+          <span className="text-lg sm:text-2xl font-bold text-orange-400">₹4,85,000</span>
         </div>
         <div className="h-16 sm:h-24 bg-white/5 rounded-lg border border-white/5 p-3 flex flex-col justify-between">
           <span className="text-xs font-semibold text-slate-300">Avg. Turnaround</span>

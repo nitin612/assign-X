@@ -1,480 +1,350 @@
-import React, { createContext, useContext, useState } from 'react';
-import type {
-  Project,
-  Message,
-  PaymentRecord,
-  NotificationItem,
-  SupportTicket,
-  NewWorkRequest,
-  Deliverable
-} from '../types';
+/* App-wide state. Holds only what the backend returned; there is no mock data. */
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { Category, NotificationItem, Project, SupportTicket, UserProfile } from '../types';
 import {
-  initialProjects,
-  mockMessages,
-  mockPayments,
-  mockNotifications,
-  mockTickets,
-  mockSupervisors
-} from '../data/mockData';
+  FALLBACK_CATEGORIES,
+  authService,
+  disconnectRealtime,
+  errorMessage,
+  notificationService,
+  onSessionExpired,
+  ticketService,
+  workService,
+  type CreateTicketPayload,
+} from '../services';
 
-export type ActiveModalType =
-  | 'request_changes'
-  | 'approve_milestone'
-  | 'pay_milestone'
-  | 'deliverable_preview'
-  | null;
+export type LoadState = 'idle' | 'loading' | 'ready' | 'error';
+export type AuthStatus = 'checking' | 'signed_in' | 'signed_out';
 
-export interface ModalPayload {
-  projectId?: string;
-  milestoneId?: string;
-  milestoneName?: string;
-  amount?: number;
-  deliverable?: Deliverable;
+interface Loadable<T> {
+  data: T;
+  state: LoadState;
+  error?: string;
 }
 
 interface AppContextType {
-  projects: Project[];
-  messages: Record<string, Message[]>;
-  payments: PaymentRecord[];
-  notifications: NotificationItem[];
-  tickets: SupportTicket[];
+  // Auth
+  authStatus: AuthStatus;
+  isLoggedIn: boolean;
+  currentUser: UserProfile | null;
+  /** Call after any successful sign-in flow (password, 2FA, email code, register). */
+  completeSignIn: (user: UserProfile) => void;
+  setCurrentUser: (user: UserProfile) => void;
+  logoutUser: () => Promise<void>;
+  refreshUserProfile: () => Promise<void>;
+
+  // Work
+  categories: Category[];
+  /** Requests created or opened in this tab. There is no list endpoint yet (backend PRJ-002). */
+  recentProjects: Project[];
+  rememberProject: (project: Project) => void;
+  drafts: Loadable<Project[]>;
+  reloadDrafts: () => Promise<void>;
+
+  // Notifications
+  notifications: Loadable<NotificationItem[]>;
+  unreadCount: number;
+  reloadNotifications: () => Promise<void>;
+  markNotificationAsRead: (id: string) => void;
+  markAllNotificationsAsRead: () => void;
+
+  // Support
+  tickets: Loadable<SupportTicket[]>;
+  reloadTickets: () => Promise<void>;
+  createTicket: (payload: CreateTicketPayload) => Promise<SupportTicket>;
+
+  // UI
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   mobileMenuOpen: boolean;
   setMobileMenuOpen: (open: boolean) => void;
-  activeModal: { type: ActiveModalType; payload?: ModalPayload };
-  openModal: (type: ActiveModalType, payload?: ModalPayload) => void;
-  closeModal: () => void;
-  
-  // Auth State
-  isLoggedIn: boolean;
-  login: () => void;
-  logout: () => void;
-
-  // Sidebar State
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (collapsed: boolean | ((prev: boolean) => boolean)) => void;
   toggleSidebar: () => void;
-
-  // Interactive Actions
-  createWorkRequest: (data: NewWorkRequest) => string; // returns new requestId
-  approveMilestone: (projectId: string, milestoneId: string) => void;
-  requestChanges: (projectId: string, milestoneId: string, feedback: string) => void;
-  payMilestone: (projectId: string, milestoneId: string) => void;
-  sendMessage: (projectId: string, content: string, attachments?: { name: string; size: string; type: string }[]) => void;
-  markNotificationAsRead: (id: string) => void;
-  markAllNotificationsAsRead: () => void;
-  createTicket: (ticket: Omit<SupportTicket, 'id' | 'createdAt' | 'lastUpdated' | 'status'>) => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
-export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Auth state persisted in localStorage
-  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
-    return localStorage.getItem('assignx_logged_in') === 'true';
-  });
+const RECENT_KEY = 'assignx.recentProjectIds';
+const MAX_RECENT = 20;
 
-  const login = () => {
-    setIsLoggedIn(true);
-    localStorage.setItem('assignx_logged_in', 'true');
-  };
+function readRecentIds(): string[] {
+  try {
+    const raw = sessionStorage.getItem(RECENT_KEY);
+    const ids: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string').slice(0, MAX_RECENT) : [];
+  } catch {
+    return [];
+  }
+}
 
-  const logout = () => {
-    setIsLoggedIn(false);
-    localStorage.removeItem('assignx_logged_in');
-  };
+function writeRecentIds(ids: string[]) {
+  try {
+    sessionStorage.setItem(RECENT_KEY, JSON.stringify(ids.slice(0, MAX_RECENT)));
+  } catch {
+    /* ignore */
+  }
+}
 
-  const [projects, setProjects] = useState<Project[]>(initialProjects);
-  const [messages, setMessages] = useState<Record<string, Message[]>>(mockMessages);
-  const [payments, setPayments] = useState<PaymentRecord[]>(mockPayments);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(mockNotifications);
-  const [tickets, setTickets] = useState<SupportTicket[]>(mockTickets);
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+function readSidebarPref(): boolean {
+  try {
     return localStorage.getItem('assignx_sidebar_collapsed') === 'true';
-  });
+  } catch {
+    return false;
+  }
+}
 
-  const toggleSidebar = () => {
-    setSidebarCollapsed(prev => {
-      const next = !prev;
-      localStorage.setItem('assignx_sidebar_collapsed', String(next));
-      return next;
-    });
-  };
+const empty = <T,>(data: T): Loadable<T> => ({ data, state: 'idle' });
 
-  const handleSetSidebarCollapsed = (val: boolean | ((prev: boolean) => boolean)) => {
-    setSidebarCollapsed(prev => {
-      const next = typeof val === 'function' ? val(prev) : val;
-      localStorage.setItem('assignx_sidebar_collapsed', String(next));
-      return next;
-    });
-  };
-  const [activeModal, setActiveModal] = useState<{ type: ActiveModalType; payload?: ModalPayload }>({
-    type: null
-  });
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [authStatus, setAuthStatus] = useState<AuthStatus>(() => (authService.hasSession() ? 'checking' : 'signed_out'));
+  const [currentUser, setCurrentUserState] = useState<UserProfile | null>(null);
 
-  const openModal = (type: ActiveModalType, payload?: ModalPayload) => {
-    setActiveModal({ type, payload });
-  };
+  const [categories, setCategories] = useState<Category[]>(FALLBACK_CATEGORIES);
+  const [recentProjects, setRecentProjects] = useState<Project[]>([]);
+  const [drafts, setDrafts] = useState<Loadable<Project[]>>(empty([]));
+  const [notifications, setNotifications] = useState<Loadable<NotificationItem[]>>(empty([]));
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [tickets, setTickets] = useState<Loadable<SupportTicket[]>>(empty([]));
 
-  const closeModal = () => {
-    setActiveModal({ type: null });
-  };
+  const [searchQuery, setSearchQuery] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsedState] = useState<boolean>(readSidebarPref);
 
-  const createWorkRequest = (data: NewWorkRequest): string => {
-    const newId = `proj-${Date.now().toString().slice(-4)}`;
-    
-    // Pick appropriate supervisor based on category
-    let assignedSupervisor = mockSupervisors.arjun;
-    if (data.category === 'Mobile App Development') assignedSupervisor = mockSupervisors.priya;
-    else if (data.category === 'UI/UX Design') assignedSupervisor = mockSupervisors.rohan;
-    else if (data.category === 'Graphic Design') assignedSupervisor = mockSupervisors.vikram;
-    else if (data.category === 'Other') assignedSupervisor = mockSupervisors.ananya;
+  const isLoggedIn = authStatus === 'signed_in';
 
-    const estimatedBudget =
-      data.budgetType === 'fixed'
-        ? (data.budgetFixed || 60000)
-        : data.budgetType === 'range'
-        ? Math.round(((data.budgetMin || 40000) + (data.budgetMax || 80000)) / 2)
-        : 75000;
+  const resetSessionData = useCallback(() => {
+    setCurrentUserState(null);
+    setRecentProjects([]);
+    setDrafts(empty([]));
+    setNotifications(empty([]));
+    setUnreadCount(0);
+    setTickets(empty([]));
+    try {
+      sessionStorage.removeItem(RECENT_KEY);
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
-    const newProject: Project = {
-      id: newId,
-      title: data.title || 'Untitled Work Request',
-      category: data.category,
-      description: data.detailedDescription || data.outcomeDescription,
-      status: 'Under Review',
-      progress: 5,
-      supervisor: assignedSupervisor,
-      currentPhase: 'Requirement Review',
-      deadline: data.deadlineDate || 'Flexible Timeline',
-      startDate: 'Just now',
-      budget: estimatedBudget,
-      paidAmount: 0,
-      currentMilestone: 'Requirement Review & Technical Plan',
-      phases: [
-        {
-          id: `p-${newId}-1`,
-          name: 'Requirement Review & Scope Alignment',
-          status: 'In Progress',
-          tasks: [
-            { id: `t-${newId}-1`, name: 'Initial scope analysis by supervisor', status: 'In Progress', expectedDate: 'Within 24h', progress: 50 }
-          ]
-        },
-        {
-          id: `p-${newId}-2`,
-          name: 'Supervisor Assignment & Plan Delivery',
-          status: 'Upcoming',
-          tasks: [
-            { id: `t-${newId}-2`, name: 'Milestone structure & milestone breakdown', status: 'Upcoming', expectedDate: 'Within 48h', progress: 0 }
-          ]
-        }
-      ],
-      milestones: [
-        {
-          id: `m-${newId}-1`,
-          name: 'Requirement Review & Technical Plan',
-          description: 'Detailed specification, architecture document, and milestone sign-off.',
-          amount: Math.round(estimatedBudget * 0.3),
-          dueDate: 'Estimated in 5 days',
-          status: 'Upcoming',
-          deliverablesCount: 0,
-          deliverableIds: [],
-          approvalStatus: 'In Review'
-        }
-      ],
-      deliverables: [],
-      files: data.attachments.map((att, idx) => ({
-        id: `f-${newId}-${idx}`,
-        name: att,
-        type: 'my_upload',
-        uploadedBy: 'Alex (You)',
-        uploadedDate: 'Just now',
-        size: 'Attached'
-      })),
-      activities: [
-        {
-          id: `act-${newId}-1`,
-          type: 'supervisor',
-          title: 'Work request received by AssignX',
-          description: 'Your requirement is currently undergoing supervisor assignment.',
-          timestamp: 'Just now',
-          author: 'AssignX System'
-        }
-      ],
-      lastActivity: 'Just now'
-    };
+  /* ---------- Auth ---------- */
 
-    setProjects(prev => [newProject, ...prev]);
+  const completeSignIn = useCallback((user: UserProfile) => {
+    setCurrentUserState(user);
+    setAuthStatus('signed_in');
+  }, []);
 
-    // Add initial message thread
-    setMessages(prev => ({
-      ...prev,
-      [newId]: [
-        {
-          id: `msg-${Date.now()}`,
-          projectId: newId,
-          projectTitle: newProject.title,
-          sender: 'supervisor',
-          senderName: assignedSupervisor.name,
-          senderAvatar: assignedSupervisor.avatar,
-          content: `Hello Alex! I am ${assignedSupervisor.name}, and AssignX has assigned me to lead your "${newProject.title}" work request. I am reviewing the details right now and will prepare the full project plan.`,
-          timestamp: 'Just now',
-          dateGroup: 'Today',
-          isRead: true
-        }
-      ]
-    }));
+  const logoutUser = useCallback(async () => {
+    disconnectRealtime();
+    await authService.logout();
+    resetSessionData();
+    setAuthStatus('signed_out');
+  }, [resetSessionData]);
 
-    // Add notification
-    setNotifications(prev => [
-      {
-        id: `notif-${Date.now()}`,
-        category: 'work',
-        title: 'Work Request Submitted',
-        message: `Your request "${newProject.title}" was submitted. Supervisor assigned.`,
-        projectId: newId,
-        projectTitle: newProject.title,
-        timestamp: 'Just now',
-        isRead: false,
-        actionRoute: `#/work/${newId}`
-      },
-      ...prev
-    ]);
+  const refreshUserProfile = useCallback(async () => {
+    const user = await authService.me();
+    if (user) setCurrentUserState(user);
+  }, []);
 
-    return newId;
-  };
-
-  const approveMilestone = (projectId: string, milestoneId: string) => {
-    setProjects(prev =>
-      prev.map(p => {
-        if (p.id !== projectId) return p;
-
-        const updatedMilestones = p.milestones.map(m => {
-          if (m.id === milestoneId) {
-            return {
-              ...m,
-              status: 'Approved' as const,
-              approvalStatus: 'Approved' as const,
-              actionRequired: undefined
-            };
-          }
-          return m;
-        });
-
-        // Update progress
-        const completedCount = updatedMilestones.filter(m => m.status === 'Approved' || m.status === 'Paid').length;
-        const newProgress = Math.min(100, Math.round((completedCount / updatedMilestones.length) * 100));
-
-        return {
-          ...p,
-          milestones: updatedMilestones,
-          progress: newProgress,
-          nextAction: undefined,
-          status: newProgress === 100 ? ('Completed' as const) : ('In Progress' as const),
-          activities: [
-            {
-              id: `act-${Date.now()}`,
-              type: 'milestone',
-              title: 'Milestone approved by client',
-              description: `You approved "${p.milestones.find(m => m.id === milestoneId)?.name}".`,
-              timestamp: 'Just now',
-              author: 'Alex (You)'
-            },
-            ...p.activities
-          ]
-        };
+  // Restore the session on load with GET /auth/me (the refresh runs automatically on a 401).
+  useEffect(() => {
+    if (authStatus !== 'checking') return;
+    let cancelled = false;
+    authService
+      .me()
+      .then((user) => {
+        if (cancelled) return;
+        if (user) completeSignIn(user);
+        else setAuthStatus('signed_out');
       })
-    );
-  };
-
-  const requestChanges = (projectId: string, milestoneId: string, feedback: string) => {
-    setProjects(prev =>
-      prev.map(p => {
-        if (p.id !== projectId) return p;
-
-        const updatedMilestones = p.milestones.map(m => {
-          if (m.id === milestoneId) {
-            return {
-              ...m,
-              status: 'Changes Requested' as const,
-              approvalStatus: 'Changes Requested' as const
-            };
-          }
-          return m;
-        });
-
-        return {
-          ...p,
-          milestones: updatedMilestones,
-          activities: [
-            {
-              id: `act-${Date.now()}`,
-              type: 'comment',
-              title: 'Changes requested on milestone',
-              description: `Feedback sent to ${p.supervisor.name}: "${feedback.slice(0, 80)}..."`,
-              timestamp: 'Just now',
-              author: 'Alex (You)'
-            },
-            ...p.activities
-          ]
-        };
-      })
-    );
-
-    // Send as message in thread
-    sendMessage(projectId, `[Change Request on Milestone]: ${feedback}`);
-  };
-
-  const payMilestone = (projectId: string, milestoneId: string) => {
-    const project = projects.find(p => p.id === projectId);
-    const milestone = project?.milestones.find(m => m.id === milestoneId);
-    const amount = milestone?.amount || 25000;
-
-    setProjects(prev =>
-      prev.map(p => {
-        if (p.id !== projectId) return p;
-
-        const updatedMilestones = p.milestones.map(m => {
-          if (m.id === milestoneId) {
-            return {
-              ...m,
-              status: 'Paid' as const,
-              approvalStatus: 'Approved' as const,
-              actionRequired: undefined
-            };
-          }
-          return m;
-        });
-
-        return {
-          ...p,
-          milestones: updatedMilestones,
-          paidAmount: p.paidAmount + amount,
-          activities: [
-            {
-              id: `act-${Date.now()}`,
-              type: 'payment',
-              title: 'Milestone payment released',
-              description: `₹${amount.toLocaleString('en-IN')} released for "${milestone?.name}".`,
-              timestamp: 'Just now',
-              author: 'Alex (You)'
-            },
-            ...p.activities
-          ]
-        };
-      })
-    );
-
-    // Add invoice record
-    const newInvoice: PaymentRecord = {
-      id: `pay-${Date.now()}`,
-      invoiceNumber: `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-      projectId,
-      projectTitle: project?.title || 'AssignX Project',
-      milestoneName: milestone?.name || 'Milestone Delivery',
-      amount,
-      date: 'Today',
-      method: 'Corporate Visa •••• 4242',
-      status: 'Paid',
-      invoiceUrl: '#'
+      .catch(() => {
+        // Network or server error: show sign-in; tokens stay so a reload can restore the session.
+        if (!cancelled) setAuthStatus('signed_out');
+      });
+    return () => {
+      cancelled = true;
     };
+  }, [authStatus, completeSignIn]);
 
-    setPayments(prev => [newInvoice, ...prev]);
-  };
-
-  const sendMessage = (
-    projectId: string,
-    content: string,
-    attachments?: { name: string; size: string; type: string }[]
-  ) => {
-    const project = projects.find(p => p.id === projectId);
-    const newMsg: Message = {
-      id: `msg-${Date.now()}`,
-      projectId,
-      projectTitle: project?.title || 'Project',
-      sender: 'client',
-      senderName: 'Alex (You)',
-      content,
-      timestamp: 'Just now',
-      dateGroup: 'Today',
-      attachments,
-      isRead: true
-    };
-
-    setMessages(prev => ({
-      ...prev,
-      [projectId]: [...(prev[projectId] || []), newMsg]
-    }));
-  };
-
-  const markNotificationAsRead = (id: string) => {
-    setNotifications(prev =>
-      prev.map(n => (n.id === id ? { ...n, isRead: true } : n))
-    );
-  };
-
-  const markAllNotificationsAsRead = () => {
-    setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
-  };
-
-  const createTicket = (
-    ticketData: Omit<SupportTicket, 'id' | 'createdAt' | 'lastUpdated' | 'status'>
-  ) => {
-    const newTicket: SupportTicket = {
-      id: `tkt-${Date.now().toString().slice(-4)}`,
-      ...ticketData,
-      status: 'Open',
-      createdAt: 'Today',
-      lastUpdated: 'Just now'
-    };
-
-    setTickets(prev => [newTicket, ...prev]);
-  };
-
-  return (
-    <AppContext.Provider
-      value={{
-        projects,
-        messages,
-        payments,
-        notifications,
-        tickets,
-        searchQuery,
-        setSearchQuery,
-        mobileMenuOpen,
-        setMobileMenuOpen,
-        activeModal,
-        openModal,
-        closeModal,
-        isLoggedIn,
-        login,
-        logout,
-        sidebarCollapsed,
-        setSidebarCollapsed: handleSetSidebarCollapsed,
-        toggleSidebar,
-        createWorkRequest,
-        approveMilestone,
-        requestChanges,
-        payMilestone,
-        sendMessage,
-        markNotificationAsRead,
-        markAllNotificationsAsRead,
-        createTicket
-      }}
-    >
-      {children}
-    </AppContext.Provider>
+  // A rejected refresh token ends the session everywhere.
+  useEffect(
+    () =>
+      onSessionExpired(() => {
+        disconnectRealtime();
+        resetSessionData();
+        setAuthStatus('signed_out');
+      }),
+    [resetSessionData],
   );
+
+  /* ---------- Categories (public) ---------- */
+
+  useEffect(() => {
+    let cancelled = false;
+    workService.getCategories().then((c) => {
+      if (!cancelled) setCategories(c);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /* ---------- Loaders ---------- */
+
+  const reloadDrafts = useCallback(async () => {
+    setDrafts((d) => ({ ...d, state: 'loading', error: undefined }));
+    try {
+      setDrafts({ data: await workService.getDrafts(), state: 'ready' });
+    } catch (err) {
+      setDrafts((d) => ({ ...d, state: 'error', error: errorMessage(err) }));
+    }
+  }, []);
+
+  const reloadNotifications = useCallback(async () => {
+    setNotifications((n) => ({ ...n, state: 'loading', error: undefined }));
+    try {
+      const page = await notificationService.list({ limit: 50 });
+      setNotifications({ data: page.notifications, state: 'ready' });
+      setUnreadCount(page.unreadCount);
+    } catch (err) {
+      setNotifications((n) => ({ ...n, state: 'error', error: errorMessage(err) }));
+    }
+  }, []);
+
+  const reloadTickets = useCallback(async () => {
+    setTickets((t) => ({ ...t, state: 'loading', error: undefined }));
+    try {
+      setTickets({ data: await ticketService.list(), state: 'ready' });
+    } catch (err) {
+      setTickets((t) => ({ ...t, state: 'error', error: errorMessage(err) }));
+    }
+  }, []);
+
+  const recentIdsLoaded = useRef(false);
+
+  // Load account data once signed in.
+  useEffect(() => {
+    if (!isLoggedIn) {
+      recentIdsLoaded.current = false;
+      return;
+    }
+    void reloadDrafts();
+    void reloadNotifications();
+    void reloadTickets();
+
+    if (!recentIdsLoaded.current) {
+      recentIdsLoaded.current = true;
+      const ids = readRecentIds();
+      if (ids.length) {
+        Promise.allSettled(ids.map((id) => workService.getWorkRequest(id))).then((results) => {
+          const found = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+          setRecentProjects((prev) => {
+            // Projects opened while this restore ran are newer: keep them, first, and prefer their copy.
+            const map = new Map<string, Project>();
+            [...found, ...prev].forEach((p) => map.set(p.id, p));
+            const openedMeanwhile = prev.filter((p) => !ids.includes(p.id));
+            return [...openedMeanwhile, ...ids.map((id) => map.get(id)).filter((p): p is Project => Boolean(p))];
+          });
+        });
+      }
+    }
+  }, [isLoggedIn, reloadDrafts, reloadNotifications, reloadTickets]);
+
+  /* ---------- Projects seen in this tab ---------- */
+
+  const rememberProject = useCallback((project: Project) => {
+    if (project.status === 'DRAFT') return;
+    setRecentProjects((prev) => {
+      const next = [project, ...prev.filter((p) => p.id !== project.id)].slice(0, MAX_RECENT);
+      writeRecentIds(next.map((p) => p.id));
+      return next;
+    });
+  }, []);
+
+  /* ---------- Notifications ---------- */
+
+  const markNotificationAsRead = useCallback((id: string) => {
+    const target = notifications.data.find((x) => x.id === id);
+    if (!target || target.isRead) return;
+    setNotifications((n) => ({ ...n, data: n.data.map((x) => (x.id === id ? { ...x, isRead: true } : x)) }));
+    setUnreadCount((c) => Math.max(0, c - 1));
+    notificationService.markAsRead(id).catch(() => void reloadNotifications());
+  }, [notifications.data, reloadNotifications]);
+
+  const markAllNotificationsAsRead = useCallback(() => {
+    setNotifications((n) => ({ ...n, data: n.data.map((x) => ({ ...x, isRead: true })) }));
+    setUnreadCount(0);
+    notificationService.markAllAsRead().catch(() => void reloadNotifications());
+  }, [reloadNotifications]);
+
+  /* ---------- Tickets ---------- */
+
+  const createTicket = useCallback(async (payload: CreateTicketPayload) => {
+    const ticket = await ticketService.create(payload);
+    setTickets((t) => ({ ...t, data: [ticket, ...t.data.filter((x) => x.id !== ticket.id)] }));
+    return ticket;
+  }, []);
+
+  /* ---------- UI ---------- */
+
+  const setSidebarCollapsed = useCallback((val: boolean | ((prev: boolean) => boolean)) => {
+    setSidebarCollapsedState((prev) => {
+      const next = typeof val === 'function' ? val(prev) : val;
+      try {
+        localStorage.setItem('assignx_sidebar_collapsed', String(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleSidebar = useCallback(() => setSidebarCollapsed((p) => !p), [setSidebarCollapsed]);
+
+  const value = useMemo<AppContextType>(
+    () => ({
+      authStatus,
+      isLoggedIn,
+      currentUser,
+      completeSignIn,
+      setCurrentUser: setCurrentUserState,
+      logoutUser,
+      refreshUserProfile,
+      categories,
+      recentProjects,
+      rememberProject,
+      drafts,
+      reloadDrafts,
+      notifications,
+      unreadCount,
+      reloadNotifications,
+      markNotificationAsRead,
+      markAllNotificationsAsRead,
+      tickets,
+      reloadTickets,
+      createTicket,
+      searchQuery,
+      setSearchQuery,
+      mobileMenuOpen,
+      setMobileMenuOpen,
+      sidebarCollapsed,
+      setSidebarCollapsed,
+      toggleSidebar,
+    }),
+    [
+      authStatus, isLoggedIn, currentUser, completeSignIn, logoutUser, refreshUserProfile, categories,
+      recentProjects, rememberProject, drafts, reloadDrafts, notifications, unreadCount, reloadNotifications,
+      markNotificationAsRead, markAllNotificationsAsRead, tickets, reloadTickets, createTicket, searchQuery,
+      mobileMenuOpen, sidebarCollapsed, setSidebarCollapsed, toggleSidebar,
+    ],
+  );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const useApp = () => {
   const context = useContext(AppContext);
-  if (!context) {
-    throw new Error('useApp must be used within AppProvider');
-  }
+  if (!context) throw new Error('useApp must be used within AppProvider');
   return context;
 };

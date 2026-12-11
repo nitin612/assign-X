@@ -1,102 +1,168 @@
-/* Modern Client Marketplace Dashboard — AssignX with Framer Motion */
+/* Modern Client Marketplace Dashboard, AssignX with Framer Motion.
+   There is no "list my requests" endpoint yet (PRJ-002), so it shows drafts from GET /work/drafts
+   and the requests opened or sent in this tab, read live by id. */
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useApp } from '../context/AppContext';
 import { useNavigation } from '../context/NavigationContext';
 import { MetricCard } from '../components/common/MetricCard';
 import { ActionRequiredCard } from '../components/project/ActionRequiredCard';
+import type { AttentionKind } from '../components/project/ActionRequiredCard';
 import { ProjectCard } from '../components/project/ProjectCard';
+import { ErrorBlock, NotAvailable } from '../components/common/LoadStates';
+import { projectPath } from '../lib/openProject';
+import { categoryLabel, describeTimeline, formatDate, formatMoney, STATUS_LABEL } from '../services';
+import type { Project, ProjectStatus } from '../types';
 import {
+  Bell,
   Briefcase,
-  AlertCircle,
   CheckCircle2,
-  CreditCard,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ArrowRight,
+  FileText,
+  ReceiptText,
   Search,
-  ChevronDown,
-  ChevronsUp,
-  ArrowRight
+  ShieldCheck
 } from 'lucide-react';
+import { toLocalDate } from '../lib/dates';
+
+type Filter = 'all' | 'action' | 'active';
+
+const ACTIVE: ProjectStatus[] = ['IN_PROGRESS', 'IN_REVIEW', 'DELIVERED', 'REVISION_REQUESTED'];
+const WAITING: ProjectStatus[] = ['UNDER_REVIEW', 'AWAITING_QUOTE'];
+const CLOSED: ProjectStatus[] = ['COMPLETED', 'CANCELLED'];
+
+const isQuoteReady = (p: Project) => p.status === 'AWAITING_PAYMENT' && Boolean(p.quote);
+const needsAction = (p: Project) => isQuoteReady(p) || p.status === 'DELIVERED';
+
+/** A real date on the selected request's timeline. Nothing here is estimated. */
+interface TimelinePoint {
+  id: string;
+  name: string;
+  /** ISO date, when there is one. */
+  date?: string;
+  dateLabel: string;
+  detail: string;
+  footer: string;
+  color: string;
+}
+
+const pointsFor = (p: Project): TimelinePoint[] => {
+  const points: TimelinePoint[] = [
+    {
+      id: 'sent',
+      name: 'Request sent',
+      date: p.createdAt,
+      dateLabel: formatDate(p.createdAt) || 'Sent',
+      detail: `Sent ${formatDate(p.createdAt)}`,
+      footer: p.projectCode || 'Sent',
+      color: '#22C55E',
+    },
+  ];
+  if (p.quote) {
+    points.push({
+      id: 'quote',
+      name: 'Fixed quote',
+      date: p.quote.expiresAt,
+      dateLabel: p.quote.expiresAt ? formatDate(p.quote.expiresAt) : 'Quote',
+      detail: p.quote.expiresAt ? `Valid until ${formatDate(p.quote.expiresAt)}` : 'Fixed price from AssignX',
+      footer: formatMoney(p.quote.price.amountMinor),
+      color: '#F59E0B',
+    });
+  }
+  points.push({
+    id: 'target',
+    name: 'Target date',
+    date: p.deadlineDate,
+    dateLabel: p.deadlineDate ? formatDate(p.deadlineDate) : describeTimeline(p),
+    detail: describeTimeline(p),
+    footer: STATUS_LABEL[p.status],
+    color: p.status === 'COMPLETED' ? '#22C55E' : '#EE6B50',
+  });
+  return points;
+};
+
+/** Monday-first weekday index (0..6) of an ISO date, or -1. */
+const weekdayIndex = (iso?: string): number => {
+  const d = toLocalDate(iso);
+  return d ? (d.getDay() + 6) % 7 : -1;
+};
+
+const greeting = (): string => {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+};
 
 export const DashboardPage: React.FC = () => {
-  const { projects, openModal } = useApp();
+  const { currentUser, recentProjects, drafts, reloadDrafts, unreadCount } = useApp();
   const { navigate } = useNavigation();
 
-  // Metrics
-  const activeProjects = projects.filter(
-    p => p.status === 'In Progress' || p.status === 'Awaiting Action' || p.status === 'Under Review'
-  );
-  const actionRequiredProjects = projects.filter(p => p.nextAction !== undefined);
-  const completedProjects = projects.filter(p => p.status === 'Completed');
-  const totalSpent = projects.reduce((sum, p) => sum + p.paidAmount, 0) || 281000;
+  // Metrics (real counts from this tab's requests and the drafts list)
+  const openRequests = recentProjects.filter(p => !CLOSED.includes(p.status));
+  const waitingForQuote = recentProjects.filter(p => WAITING.includes(p.status));
+  const quotesReady = recentProjects.filter(isQuoteReady);
+  const delivered = recentProjects.filter(p => p.status === 'DELIVERED');
+  const activeProjects = recentProjects.filter(p => ACTIVE.includes(p.status));
+  const actionRequiredProjects = recentProjects.filter(needsAction);
+
+  const attentionItems: { project: Project; kind: AttentionKind }[] = [
+    ...quotesReady.map(project => ({ project, kind: 'quote' as const })),
+    ...delivered.map(project => ({ project, kind: 'delivered' as const })),
+    ...drafts.data.map(project => ({ project, kind: 'draft' as const })),
+  ];
 
   const [showAllActions, setShowAllActions] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedProjectIndex, setSelectedProjectIndex] = useState(0);
-  const [selectedMilestoneIndex, setSelectedMilestoneIndex] = useState(1);
+  const [selectedPointIndex, setSelectedPointIndex] = useState(0);
   const [showFilterMenu, setShowFilterMenu] = useState(false);
-  const [activeFilter, setActiveFilter] = useState<'all' | 'action' | 'active'>('all');
+  const [activeFilter, setActiveFilter] = useState<Filter>('all');
 
-  // Currently active project for the timeline scrubber
-  const currentProject = projects[selectedProjectIndex] || projects[0];
-  const projectMilestones = currentProject?.milestones || [];
+  // Currently selected request for the timeline card
+  const projectIndex = Math.min(selectedProjectIndex, Math.max(recentProjects.length - 1, 0));
+  const currentProject: Project | undefined = recentProjects[projectIndex];
+  const points = currentProject ? pointsFor(currentProject) : [];
+  const pointIndex = Math.min(selectedPointIndex, Math.max(points.length - 1, 0));
+  const activePoint = points[pointIndex];
 
   const handlePrevProject = () => {
-    setSelectedProjectIndex(prev => (prev === 0 ? projects.length - 1 : prev - 1));
-    setSelectedMilestoneIndex(0);
+    if (recentProjects.length < 2) return;
+    setSelectedProjectIndex(projectIndex === 0 ? recentProjects.length - 1 : projectIndex - 1);
+    setSelectedPointIndex(0);
   };
 
   const handleNextProject = () => {
-    setSelectedProjectIndex(prev => (prev === projects.length - 1 ? 0 : prev + 1));
-    setSelectedMilestoneIndex(0);
+    if (recentProjects.length < 2) return;
+    setSelectedProjectIndex(projectIndex === recentProjects.length - 1 ? 0 : projectIndex + 1);
+    setSelectedPointIndex(0);
   };
 
-  // Filter projects for the Active Work list
-  const filteredProjects = projects.filter(p => {
-    const matchesSearch = !searchQuery || p.title.toLowerCase().includes(searchQuery.toLowerCase()) || p.category.toLowerCase().includes(searchQuery.toLowerCase());
+  // Filter requests for the Active Work list
+  const filteredProjects = recentProjects.filter(p => {
+    const q = searchQuery.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      p.title.toLowerCase().includes(q) ||
+      p.projectCode.toLowerCase().includes(q) ||
+      categoryLabel(p.category).toLowerCase().includes(q);
     if (!matchesSearch) return false;
 
-    if (activeFilter === 'action') return p.nextAction !== undefined;
-    if (activeFilter === 'active') return p.status === 'In Progress' || p.status === 'Awaiting Action' || p.status === 'Under Review';
+    if (activeFilter === 'action') return needsAction(p);
+    if (activeFilter === 'active') return ACTIVE.includes(p.status);
     return true;
   });
 
-  const displayedActions = showAllActions ? actionRequiredProjects : actionRequiredProjects.slice(0, 2);
+  const displayedActions = showAllActions ? attentionItems : attentionItems.slice(0, 2);
 
-  // Selected milestone for active tooltip card
-  const activeMilestone = projectMilestones[selectedMilestoneIndex] || projectMilestones[0];
+  // Position calculation for timeline points
+  const total = points.length || 1;
+  const posFor = (idx: number) => (total === 1 ? 50 : Math.round(14 + (idx * 72) / (total - 1)));
+  const currentPosPercent = posFor(pointIndex);
 
-  const getMilestonePinColor = (status: string) => {
-    switch (status) {
-      case 'Paid':
-      case 'Approved':
-        return '#22C55E'; // Green
-      case 'Submitted':
-      case 'Pending Client Action':
-        return '#F59E0B'; // Amber
-      default:
-        return '#EE6B50'; // Coral / Upcoming
-    }
-  };
-
-  const handleTooltipClick = () => {
-    if (activeMilestone?.status === 'Submitted' || activeMilestone?.approvalStatus === 'Pending Client Action') {
-      openModal('approve_milestone', {
-        projectId: currentProject.id,
-        milestoneId: activeMilestone.id,
-        milestoneName: activeMilestone.name,
-        amount: activeMilestone.amount
-      });
-    } else {
-      navigate(`/work/${currentProject.id}`);
-    }
-  };
-
-  // Position calculation for milestones
-  const total = projectMilestones.length || 1;
-  const currentPosPercent = total === 1 ? 50 : Math.round(14 + (selectedMilestoneIndex * 72) / (total - 1));
-  const pinColor = activeMilestone ? getMilestonePinColor(activeMilestone.status) : '#EE6B50';
+  const name = currentUser?.firstName || currentUser?.fullName?.split(' ')[0];
+  const draftsLoading = drafts.state === 'loading' && drafts.data.length === 0;
 
   return (
     <div className="flex flex-col gap-8 w-full max-w-7xl mx-auto pb-12">
@@ -109,7 +175,7 @@ export const DashboardPage: React.FC = () => {
       >
         <div>
           <div className="text-sm font-normal text-slate-500 dark:text-zinc-400 mb-1">
-            Good morning, Alex.
+            {name ? `${greeting()}, ${name}.` : `${greeting()}.`}
           </div>
           <div className="flex items-center gap-3.5 flex-wrap">
             <h1 className="text-3xl lg:text-4xl font-semibold tracking-tight text-slate-950 dark:text-white leading-none">
@@ -130,40 +196,46 @@ export const DashboardPage: React.FC = () => {
         </button>
       </motion.div>
 
-      {/* ── 2. Interactive Milestone Delivery Scrubber with Framer Motion ── */}
+      {/* ── 2. Request Timeline Scrubber with Framer Motion ── */}
       <div className="milestone-scrubber-card overflow-hidden">
         {/* Scrubber Header */}
         <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
           <AnimatePresence mode="wait">
             <motion.div
-              key={currentProject.id}
+              key={currentProject?.id ?? 'none'}
               initial={{ opacity: 0, x: -10 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: 10 }}
               transition={{ duration: 0.2 }}
-              className="flex items-center gap-2.5"
+              className="flex items-center gap-2.5 min-w-0"
             >
-              <span className="text-[15px] font-semibold text-slate-950 dark:text-white">
-                {currentProject.title}
+              <span className="text-[15px] font-semibold text-slate-950 dark:text-white truncate">
+                {currentProject ? currentProject.title : 'Request timeline'}
               </span>
-              <span className="text-xs px-2.5 py-0.5 rounded-full bg-orange-50 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300 font-medium border border-orange-100 dark:border-orange-900/40">
-                {currentProject.currentPhase} · {currentProject.progress}% Done
-              </span>
+              {currentProject && (
+                <span className="text-xs px-2.5 py-0.5 rounded-full bg-orange-50 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300 font-medium border border-orange-100 dark:border-orange-900/40 shrink-0">
+                  {STATUS_LABEL[currentProject.status]}
+                  {currentProject.projectCode ? ` · ${currentProject.projectCode}` : ''}
+                </span>
+              )}
             </motion.div>
           </AnimatePresence>
 
           <div className="text-xs text-slate-500 dark:text-zinc-400 font-normal flex items-center gap-1.5">
-            <span>Supervisor:</span>
-            <strong className="text-slate-800 dark:text-zinc-200 font-medium">{currentProject.supervisor.name}</strong>
+            <ShieldCheck size={13} className="text-[#EE6B50]" />
+            <span>Handled by</span>
+            <strong className="text-slate-800 dark:text-zinc-200 font-medium">your Coordinator</strong>
           </div>
         </div>
 
         {/* Timeline Axis Track */}
         <div className="scrubber-track-container relative py-2">
           <button
-            className="scrubber-arrow-btn cursor-pointer hover:scale-110 active:scale-95 transition-transform"
+            className="scrubber-arrow-btn cursor-pointer hover:scale-110 active:scale-95 transition-transform disabled:opacity-40 disabled:cursor-default"
             onClick={handlePrevProject}
-            title="Previous project timeline"
+            disabled={recentProjects.length < 2}
+            title="Previous request"
+            aria-label="Previous request"
           >
             <ChevronLeft size={16} />
           </button>
@@ -172,8 +244,16 @@ export const DashboardPage: React.FC = () => {
             {/* Horizontal Timeline Track */}
             <div className="scrubber-line" />
 
+            {!currentProject && (
+              <div className="absolute inset-x-0 top-6 flex justify-center px-4">
+                <p className="text-xs text-slate-500 dark:text-zinc-400 text-center max-w-sm leading-relaxed">
+                  Send or open a request to see its dates here: when you sent it, when the quote is valid until, and your target date.
+                </p>
+              </div>
+            )}
+
             {/* Framer Motion Gliding Floating Tooltip Card */}
-            {activeMilestone && (
+            {currentProject && activePoint && (
               <motion.div
                 layout
                 animate={{
@@ -193,69 +273,46 @@ export const DashboardPage: React.FC = () => {
                   animate={{ scale: 1, opacity: 1 }}
                   whileHover={{ scale: 1.03 }}
                   className="w-[185px] bg-[#FEF3C7] dark:bg-[#2D2312] border border-[#FDE68A] dark:border-[#78350F] rounded-xl p-2.5 shadow-md cursor-pointer"
-                  onClick={handleTooltipClick}
+                  onClick={() => navigate(projectPath(currentProject))}
                 >
                   <div className="text-xs font-semibold text-[#92400E] dark:text-[#FDE68A] truncate mb-0.5">
-                    {activeMilestone.name}
+                    {activePoint.name}
                   </div>
-                  <div className="text-[11px] text-[#B45309] dark:text-[#FCD34D] mb-1.5 leading-tight font-normal">
-                    {activeMilestone.status === 'Paid' || activeMilestone.status === 'Approved'
-                      ? '100% completed · Signed off'
-                      : activeMilestone.status === 'Submitted'
-                        ? 'Under Review · Action Required'
-                        : `Due: ${activeMilestone.dueDate}`}
-                  </div>
-                  <div className="w-full h-1 rounded-full bg-amber-900/15 overflow-hidden mb-1.5">
-                    <motion.div
-                      initial={{ width: 0 }}
-                      animate={{
-                        width:
-                          activeMilestone.status === 'Paid' || activeMilestone.status === 'Approved'
-                            ? '100%'
-                            : activeMilestone.status === 'Submitted'
-                              ? '85%'
-                              : '25%'
-                      }}
-                      transition={{ duration: 0.4, ease: 'easeOut' }}
-                      className="h-full rounded-full"
-                      style={{ backgroundColor: pinColor }}
-                    />
+                  <div className="text-[11px] text-[#B45309] dark:text-[#FCD34D] mb-1.5 leading-tight font-normal truncate">
+                    {activePoint.detail}
                   </div>
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5">
-                      <CheckCircle2 size={12} className="text-[#EE6B50] fill-[#EE6B50] text-white" />
-                      <ChevronsUp size={12} className="text-red-500" strokeWidth={3} />
-                      <span className="text-[11px] font-semibold text-[#92400E] dark:text-[#FDE68A]">
-                        ₹{activeMilestone.amount.toLocaleString('en-IN')}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <CheckCircle2 size={12} className="shrink-0" style={{ color: activePoint.color }} />
+                      <span className="text-[11px] font-semibold text-[#92400E] dark:text-[#FDE68A] truncate">
+                        {activePoint.footer}
                       </span>
                     </div>
-                    <ChevronRight size={13} className="text-amber-600" />
+                    <ChevronRight size={13} className="text-amber-600 shrink-0" />
                   </div>
                 </motion.div>
               </motion.div>
             )}
 
-            {/* Pinned Milestone Nodes based on project data */}
+            {/* Pinned timeline points for the selected request */}
             <AnimatePresence mode="wait">
               <motion.div
-                key={currentProject.id}
+                key={currentProject?.id ?? 'none'}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.25 }}
                 className="w-full h-full"
               >
-                {projectMilestones.map((ms, idx) => {
-                  const posPercent = total === 1 ? 50 : Math.round(14 + (idx * 72) / (total - 1));
-                  const isSelected = selectedMilestoneIndex === idx;
-                  const msPinColor = getMilestonePinColor(ms.status);
+                {points.map((pt, idx) => {
+                  const isSelected = pointIndex === idx;
 
                   return (
                     <div
-                      key={ms.id}
+                      key={pt.id}
                       className="scrubber-pin-anchor"
-                      style={{ left: `${posPercent}%` }}
-                      onClick={() => setSelectedMilestoneIndex(idx)}
+                      style={{ left: `${posFor(idx)}%` }}
+                      onClick={() => setSelectedPointIndex(idx)}
                     >
                       <motion.div
                         whileHover={{ scale: 1.25 }}
@@ -265,8 +322,8 @@ export const DashboardPage: React.FC = () => {
                           boxShadow: isSelected ? '0 0 0 4px rgba(238, 107, 80, 0.35)' : '0 2px 4px rgba(0,0,0,0.15)'
                         }}
                         className="scrubber-pin-circle"
-                        style={{ backgroundColor: msPinColor }}
-                        title={`${ms.name} (${ms.status})`}
+                        style={{ backgroundColor: pt.color }}
+                        title={`${pt.name}: ${pt.detail}`}
                       >
                         {idx + 1}
                       </motion.div>
@@ -277,38 +334,45 @@ export const DashboardPage: React.FC = () => {
             </AnimatePresence>
 
             {/* Date Labels along the axis */}
-            <div
-              className="scrubber-dates-grid"
-              style={{ gridTemplateColumns: `repeat(${projectMilestones.length || 4}, 1fr)` }}
-            >
-              {projectMilestones.map((ms, idx) => (
-                <div
-                  key={ms.id + idx}
-                  className="scrubber-date-col cursor-pointer hover:opacity-80 transition-opacity"
-                  onClick={() => setSelectedMilestoneIndex(idx)}
-                >
-                  <div className={`scrubber-date-label ${selectedMilestoneIndex === idx ? 'text-[#EE6B50] dark:text-orange-400 font-bold' : ''}`}>
-                    {ms.dueDate || `Milestone ${idx + 1}`}
-                  </div>
-                  <div className="scrubber-days-row">
-                    {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, dIdx) => (
-                      <span
-                        key={dIdx}
-                        className={`scrubber-day-letter ${day === 'F' && idx === 1 ? 'active-day' : ''}`}
-                      >
-                        {day}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
+            {points.length > 0 && (
+              <div
+                className="scrubber-dates-grid"
+                style={{ gridTemplateColumns: `repeat(${points.length}, 1fr)` }}
+              >
+                {points.map((pt, idx) => {
+                  const day = weekdayIndex(pt.date);
+                  return (
+                    <div
+                      key={pt.id}
+                      className="scrubber-date-col cursor-pointer hover:opacity-80 transition-opacity"
+                      onClick={() => setSelectedPointIndex(idx)}
+                    >
+                      <div className={`scrubber-date-label ${pointIndex === idx ? 'text-[#EE6B50] dark:text-orange-400 font-bold' : ''}`}>
+                        {pt.dateLabel}
+                      </div>
+                      <div className="scrubber-days-row">
+                        {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((letter, dIdx) => (
+                          <span
+                            key={dIdx}
+                            className={`scrubber-day-letter ${dIdx === day ? 'active-day' : ''}`}
+                          >
+                            {letter}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <button
-            className="scrubber-arrow-btn cursor-pointer hover:scale-110 active:scale-95 transition-transform"
+            className="scrubber-arrow-btn cursor-pointer hover:scale-110 active:scale-95 transition-transform disabled:opacity-40 disabled:cursor-default"
             onClick={handleNextProject}
-            title="Next project timeline"
+            disabled={recentProjects.length < 2}
+            title="Next request"
+            aria-label="Next request"
           >
             <ChevronRight size={16} />
           </button>
@@ -320,7 +384,8 @@ export const DashboardPage: React.FC = () => {
             <Search size={14} className="text-slate-400" />
             <input
               type="text"
-              placeholder="Search projects, milestones..."
+              aria-label="Search requests"
+              placeholder="Search requests..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="scrubber-search-input"
@@ -333,7 +398,7 @@ export const DashboardPage: React.FC = () => {
               onClick={() => setShowFilterMenu(!showFilterMenu)}
             >
               <span>
-                {activeFilter === 'all' ? 'All Projects' : activeFilter === 'action' ? 'Action Required' : 'In Progress'}
+                {activeFilter === 'all' ? 'All Requests' : activeFilter === 'action' ? 'Action Required' : 'In Progress'}
               </span>
               <ChevronDown size={14} />
             </button>
@@ -347,7 +412,7 @@ export const DashboardPage: React.FC = () => {
                   className={`filter-dropdown-item ${activeFilter === 'all' ? 'active' : ''}`}
                   onClick={() => { setActiveFilter('all'); setShowFilterMenu(false); }}
                 >
-                  All Projects ({projects.length})
+                  All Requests ({recentProjects.length})
                 </button>
                 <button
                   className={`filter-dropdown-item ${activeFilter === 'action' ? 'active' : ''}`}
@@ -365,18 +430,18 @@ export const DashboardPage: React.FC = () => {
             )}
           </div>
 
-          {/* Project Switcher Quick Pills */}
+          {/* Request Switcher Quick Pills */}
           <div className="hidden md:flex items-center gap-1.5 ml-auto">
-            {projects.slice(0, 3).map((p, pIdx) => (
+            {recentProjects.slice(0, 3).map((p, pIdx) => (
               <button
                 key={p.id}
-                className={`text-[11px] font-semibold px-2.5 py-1 rounded-full transition-all cursor-pointer ${selectedProjectIndex === pIdx
+                className={`text-[11px] font-semibold px-2.5 py-1 rounded-full transition-all cursor-pointer ${projectIndex === pIdx
                     ? 'bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white shadow-xs'
                     : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-200 dark:hover:bg-zinc-700'
                   }`}
                 onClick={() => {
                   setSelectedProjectIndex(pIdx);
-                  setSelectedMilestoneIndex(0);
+                  setSelectedPointIndex(0);
                 }}
               >
                 {p.title.split(' ')[0]} {p.title.split(' ')[1] || ''}
@@ -389,37 +454,41 @@ export const DashboardPage: React.FC = () => {
       {/* ── 3. Summary Metric Cards ───────────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <MetricCard
-          label="Active Work"
-          value={activeProjects.length || 4}
-          subtext="Under active supervision"
+          label="Open Requests"
+          value={openRequests.length}
+          subtext={`${waitingForQuote.length} waiting for a quote`}
           icon={<Briefcase size={17} color="#EE6B50" />}
           iconBg="rgba(238, 107, 80, 0.08)"
         />
         <MetricCard
-          label="Awaiting Action"
-          value={actionRequiredProjects.length || 4}
-          subtext={actionRequiredProjects.length > 0 ? "Requires your review" : "All approvals clear"}
-          icon={<AlertCircle size={17} color="#EA580C" />}
+          label="Quotes Ready"
+          value={quotesReady.length}
+          subtext={quotesReady.length > 0 ? 'Ready for your review' : 'Nothing to review'}
+          icon={<ReceiptText size={17} color="#EA580C" />}
           iconBg="rgba(234, 88, 12, 0.08)"
         />
         <MetricCard
-          label="Completed"
-          value={completedProjects.length || 1}
-          subtext="Delivered & signed off"
-          icon={<CheckCircle2 size={17} color="#16A34A" />}
+          label="Drafts"
+          value={draftsLoading ? '...' : drafts.data.length}
+          subtext={draftsLoading ? 'Loading drafts' : 'Saved but not sent'}
+          icon={<FileText size={17} color="#16A34A" />}
           iconBg="rgba(22, 163, 74, 0.08)"
         />
         <MetricCard
-          label="Total Spent"
-          value={`₹${totalSpent.toLocaleString('en-IN')}`}
-          subtext="Protected in milestone escrow"
-          icon={<CreditCard size={17} color="#64748B" />}
+          label="Unread Updates"
+          value={unreadCount}
+          subtext={unreadCount > 0 ? 'In your notifications' : 'You are all caught up'}
+          icon={<Bell size={17} color="#64748B" />}
           iconBg="rgba(100, 116, 139, 0.08)"
         />
       </div>
 
+      {drafts.state === 'error' && (
+        <ErrorBlock message={drafts.error ?? 'Could not load drafts.'} onRetry={() => void reloadDrafts()} />
+      )}
+
       {/* ── 4. Action Required Section ────────────────────────── */}
-      {actionRequiredProjects.length > 0 && (
+      {attentionItems.length > 0 && (
         <section className="flex flex-col gap-3.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -427,54 +496,41 @@ export const DashboardPage: React.FC = () => {
                 Action Required
               </h2>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-900">
-                {actionRequiredProjects.length} Pending
+                {attentionItems.length} Pending
               </span>
             </div>
 
-            {actionRequiredProjects.length > 2 && (
+            {attentionItems.length > 2 && (
               <button
                 className="text-xs font-semibold text-slate-700 dark:text-zinc-300 hover:text-[#EE6B50] dark:hover:text-orange-400 flex items-center gap-1 cursor-pointer transition-colors"
                 onClick={() => setShowAllActions(!showAllActions)}
               >
-                <span>{showAllActions ? 'Show Less' : `View All (${actionRequiredProjects.length})`}</span>
+                <span>{showAllActions ? 'Show Less' : `View All (${attentionItems.length})`}</span>
                 <span>{showAllActions ? '↑' : '→'}</span>
               </button>
             )}
           </div>
 
           <div className="flex flex-col gap-3">
-            {displayedActions.map(project => {
-              if (!project.nextAction) return null;
-
-              return (
-                <ActionRequiredCard
-                  key={project.id}
-                  projectId={project.id}
-                  projectTitle={project.title}
-                  actionTitle={project.nextAction.title}
-                  actionDescription={project.nextAction.description}
-                  actionType={project.nextAction.type}
-                  deadline={project.nextAction.deadline}
-                  onActionClick={() => {
-                    if (project.nextAction?.type === 'review' || project.nextAction?.type === 'approve') {
-                      openModal('approve_milestone', {
-                        projectId: project.id,
-                        milestoneId: project.nextAction.milestoneId || 'm-3',
-                        milestoneName: project.nextAction.title,
-                        amount: 20000
-                      });
-                    } else {
-                      navigate(`/work/${project.id}`);
-                    }
-                  }}
-                />
-              );
-            })}
+            {displayedActions.map(({ project, kind }) => (
+              <ActionRequiredCard
+                key={`${kind}-${project.id}`}
+                project={project}
+                kind={kind}
+                onActionClick={() => {
+                  if (kind === 'delivered') {
+                    navigate(`/work/${encodeURIComponent(project.id)}/messages`);
+                  } else {
+                    navigate(projectPath(project));
+                  }
+                }}
+              />
+            ))}
           </div>
         </section>
       )}
 
-      {/* ── 5. Active Work Projects ───────────────────────────── */}
+      {/* ── 5. Active Work Requests ───────────────────────────── */}
       <section className="flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <div>
@@ -482,7 +538,7 @@ export const DashboardPage: React.FC = () => {
               Active Work
             </h2>
             <p className="text-xs text-slate-500 dark:text-zinc-400 font-normal mt-0.5">
-              Milestones managed and tracked by your appointed supervisors.
+              Requests you sent or opened in this tab. A full list of your requests is coming soon.
             </p>
           </div>
 
@@ -495,11 +551,22 @@ export const DashboardPage: React.FC = () => {
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredProjects.map(project => (
-            <ProjectCard key={project.id} project={project} />
-          ))}
-        </div>
+        {recentProjects.length === 0 ? (
+          <NotAvailable
+            compact
+            icon={Briefcase}
+            title="Nothing opened yet"
+            description="Requests you send or open will show here. Links in your notifications and emails open any request."
+          />
+        ) : filteredProjects.length === 0 ? (
+          <NotAvailable compact icon={Search} title="No requests match" description="Try a different search or filter." />
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {filteredProjects.map(project => (
+              <ProjectCard key={project.id} project={project} />
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

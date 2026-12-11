@@ -3,6 +3,7 @@ import { NavigationProvider, useNavigation } from './context/NavigationContext';
 import { AppProvider, useApp } from './context/AppContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { AppLayout } from './components/layout/AppLayout';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 
 // Pages
 import { LandingPage } from './pages/LandingPage';
@@ -19,18 +20,34 @@ import { ProfileSettingsPage } from './pages/ProfileSettingsPage';
 import { SupportDisputesPage } from './pages/SupportDisputesPage';
 import { CalendarPage } from './pages/CalendarPage';
 
+const PROTECTED_PATHS = new Set([
+  '/dashboard', '/work', '/calendar', '/create', '/submitted', '/messages',
+  '/payments', '/notifications', '/settings', '/support',
+]);
+
 const AppRouter: React.FC = () => {
   const { currentRoute } = useNavigation();
-  const { isLoggedIn } = useApp();
+  const { authStatus, isLoggedIn } = useApp();
 
-  // Route to Login Page
+  if (authStatus === 'checking') {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-sm text-slate-500 dark:text-zinc-400" role="status">
+        Loading your account...
+      </div>
+    );
+  }
+
   if (currentRoute.path === '/login' || currentRoute.path === '/auth') {
     return <LoginPage />;
   }
 
-  // When opening the site (initial root / or /landing) or if not logged in, render the Landing Page
-  if (currentRoute.path === '/landing' || currentRoute.path === '/' || !isLoggedIn) {
+  if (currentRoute.path === '/landing' || currentRoute.path === '/') {
     return <LandingPage />;
+  }
+
+  // Signed out on an app page: sign in, then come back here.
+  if (!isLoggedIn) {
+    return PROTECTED_PATHS.has(currentRoute.path) ? <LoginPage /> : <LandingPage />;
   }
 
   const renderCurrentPage = () => {
@@ -49,7 +66,8 @@ const AppRouter: React.FC = () => {
 
       case '/create':
       case '/work/new':
-        return <CreateWorkFlow />;
+        // A new key per draft (or none) so switching between them starts a fresh form.
+        return <CreateWorkFlow key={currentRoute.query.draft ?? 'new'} />;
 
       case '/submitted':
         return <RequestSubmittedPage />;
@@ -74,7 +92,11 @@ const AppRouter: React.FC = () => {
     }
   };
 
-  return <AppLayout>{renderCurrentPage()}</AppLayout>;
+  return (
+    <AppLayout>
+      <ErrorBoundary resetKey={currentRoute.path}>{renderCurrentPage()}</ErrorBoundary>
+    </AppLayout>
+  );
 };
 
 export default function App() {
@@ -82,7 +104,9 @@ export default function App() {
     <ThemeProvider>
       <NavigationProvider>
         <AppProvider>
-          <AppRouter />
+          <ErrorBoundary>
+            <AppRouter />
+          </ErrorBoundary>
         </AppProvider>
       </NavigationProvider>
     </ThemeProvider>

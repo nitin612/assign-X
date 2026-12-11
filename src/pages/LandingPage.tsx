@@ -1,12 +1,11 @@
 /* ═══════════════════════════════════════════════════════════
-   AssignX — Managed Work & Project Delivery Platform
+   AssignX: Managed Work & Project Delivery Platform
    UI Structure, Color Palette & Typography: 1:1 Match with Reference Design
    Branding: Pure Text Brand ("AssignX") · No Logo Marks · No Raw Pills in Hero
-   Custom Content: Dedicated Tech Supervisors, Milestone Escrow & Vetted Talent
+   Custom Content: Coordinator-managed delivery, one fixed quote & vetted experts
    ═══════════════════════════════════════════════════════════ */
 import React, { useState } from 'react';
 import { useNavigation } from '../context/NavigationContext';
-import { useApp } from '../context/AppContext';
 import { useTheme } from '../context/ThemeContext';
 import {
   Sun,
@@ -30,11 +29,9 @@ import { QuickCreateModal } from '../components/modals/QuickCreateModal';
 
 export const LandingPage: React.FC = () => {
   const { navigate } = useNavigation();
-  const { login } = useApp();
   const { isDark, toggleTheme } = useTheme();
 
   const handleAuthAndNavigate = (targetPath: string = '/dashboard') => {
-    login();
     navigate(targetPath);
   };
 
@@ -68,7 +65,7 @@ export const LandingPage: React.FC = () => {
   const row1Testimonials = [
     {
       quote:
-        "I used to start every morning answering the same question from three freelancers — 'what should I work on?' That question doesn't exist anymore.",
+        "I used to start every morning answering the same question from three freelancers: 'what should I work on?' That question doesn't exist anymore.",
       author: 'Sophia Chen',
       role: 'Co-founder',
       avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80',
@@ -77,7 +74,7 @@ export const LandingPage: React.FC = () => {
     },
     {
       quote:
-        'The supervisor checks everything before asking me to approve. My team doesn\'t just review the work — they actually trust it. That\'s the difference.',
+        'The Coordinator checks everything before it reaches me. My team doesn\'t just review the work, they actually trust it. That\'s the difference.',
       author: 'Dan Lowe',
       role: 'Founder',
       avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&auto=format&fit=crop&q=80',
@@ -86,7 +83,7 @@ export const LandingPage: React.FC = () => {
     },
     {
       quote:
-        'Everyone on our team knows exactly what\'s happening because all the project details are in one place — not scattered across five different apps.',
+        'Everyone on our team knows exactly what\'s happening because all the project details are in one place, not scattered across five different apps.',
       author: 'Daniel Samantha',
       role: 'CEO',
       avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=100&auto=format&fit=crop&q=80',
@@ -95,11 +92,11 @@ export const LandingPage: React.FC = () => {
     },
     {
       quote:
-        'AssignX found a critical bug before our investor demo because the supervisor caught it during their quality check. That single catch was worth the entire year.',
+        'AssignX found a critical bug before our investor demo because the Coordinator caught it during their quality check. That single catch was worth the entire year.',
       author: 'Robert Helios',
       role: 'Founder',
       avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=100&auto=format&fit=crop&q=80',
-      companyIcon: '✳',
+      companyIcon: '✱',
       companyName: 'loom'
     }
   ];
@@ -108,34 +105,34 @@ export const LandingPage: React.FC = () => {
   const row2Testimonials = [
     {
       quote:
-        'They caught a problem that would have delayed our launch by weeks. The supervisor explained exactly what was wrong and how they fixed it. Easy to trust.',
+        'They caught a problem that would have delayed our launch by weeks. The Coordinator explained exactly what was wrong and how they fixed it. Easy to trust.',
       author: 'Marcus Kim',
       role: 'Product Lead',
       avatar: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=100&auto=format&fit=crop&q=80',
-      companyIcon: '⚡',
+      companyIcon: '◆',
       companyName: 'Linear'
     },
     {
       quote:
-        'The payment protection completely removed our worry. Our money is only released when we\'re happy with the work. Zero financial risk.',
+        'One fixed price, agreed before work started, removed our worry. No surprise costs and no haggling halfway through.',
       author: 'Elena Rostova',
       role: 'Co-founder',
       avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=100&auto=format&fit=crop&q=80',
-      companyIcon: '⚡',
+      companyIcon: '◆',
       companyName: 'Supabase'
     },
     {
       quote:
-        'We got our entire project built in just 6 weeks. Daily progress updates and quality reviews made it feel like having our own in-house team.',
+        'We got our entire project built in just 6 weeks. Quick updates from our Coordinator and careful quality checks made it feel like having our own in-house team.',
       author: 'Aisha Patel',
       role: 'Head of Engineering',
       avatar: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=100&auto=format&fit=crop&q=80',
-      companyIcon: '⚙',
+      companyIcon: '◎',
       companyName: 'retool'
     },
     {
       quote:
-        'Not once did we argue about what was included or what was extra. Everything was agreed upfront, milestones were clear, and delivery was guaranteed.',
+        'Not once did we argue about what was included or what was extra. Everything was agreed upfront in one fixed quote, with a clear delivery date.',
       author: 'David Vance',
       role: 'Director of Tech',
       avatar: 'https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?w=100&auto=format&fit=crop&q=80',
@@ -163,7 +160,7 @@ export const LandingPage: React.FC = () => {
           }`}
       >
         <div className="w-full max-w-[1640px] mx-auto px-4 sm:px-8 lg:px-12 h-16 flex items-center justify-between">
-          {/* Brand Wordmark — Pure Text, High Contrast */}
+          {/* Brand Wordmark: Pure Text, High Contrast */}
           <div
             onClick={() => navigate('/landing')}
             className="cursor-pointer group"
@@ -173,7 +170,7 @@ export const LandingPage: React.FC = () => {
             </span>
           </div>
 
-          {/* Center Navigation Links — Highly Visible Slate-900 Text */}
+          {/* Center Navigation Links: Highly Visible Slate-900 Text */}
           <nav className="hidden md:flex items-center gap-8 text-[15px] font-medium text-slate-900 dark:text-slate-100 dark:text-slate-200">
             <a href="#overview" className="text-slate-950 dark:text-white font-semibold hover:text-[#EE6B50] transition-colors">
               Home
@@ -315,7 +312,7 @@ export const LandingPage: React.FC = () => {
       {/* ─────────────────────────────────────────────────────────────
           2. Fiverr / Upwork-Inspired Hero Section with Interactive Search & Live Video
              * Split 2-column layout (Search + Category suggestions + Video Showcase)
-             * Real-time Supervisor & Escrow live badges
+             * Coordinator & fixed quote trust badges
              * Trusted company logo cloud & popular service cards
           ───────────────────────────────────────────────────────────── */}
       <ScrollBlurSection id="overview" maxScale={1.03} maxBlur={6} minOpacity={0.4}>
@@ -349,7 +346,7 @@ export const LandingPage: React.FC = () => {
               See Every Update. Do Zero Managing.
             </h2>
             <p className="mt-2.5 text-xs sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
-              Check milestone progress, chat with your supervisor, and review completed work — all from one simple dashboard. No spreadsheets, no status meetings.
+              Check where your project stands, chat with your Coordinator, and get your finished files. All from one simple dashboard. No spreadsheets, no status meetings.
             </p>
 
             {/* ─────────────────────────────────────────────────────────
@@ -380,7 +377,7 @@ export const LandingPage: React.FC = () => {
               Three Steps from Idea to Delivered Product
             </h2>
             <p className="mt-2.5 text-xs sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
-              On other platforms, you hire freelancers and hope for the best. On AssignX, a dedicated supervisor manages the team, runs quality checks, and holds payments in escrow until you're satisfied.
+              On other platforms, you hire freelancers and hope for the best. On AssignX, your Coordinator sends one fixed quote, manages the experts, and checks the quality before work reaches you.
             </p>
 
             {/* 3 Value Cards Grid */}
@@ -394,7 +391,7 @@ export const LandingPage: React.FC = () => {
                   1. Describe What You Need
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed font-normal">
-                  No technical terms required. Write what you want to build in plain English, pick a category, and set your budget. Our short guided form does the rest.
+                  No technical terms required. Write what you want to build in plain English and pick a category. Our short guided form does the rest.
                 </p>
               </div>
 
@@ -404,10 +401,10 @@ export const LandingPage: React.FC = () => {
                   <ShieldCheck className="w-6 h-6 text-white" />
                 </div>
                 <h3 className="text-lg font-medium text-slate-950 dark:text-white tracking-tight mb-2">
-                  2. A Supervisor Runs the Team
+                  2. Approve One Fixed Quote
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-500 leading-relaxed font-normal">
-                  We assign you a dedicated technical supervisor. They hire the right people, manage daily work, check code quality, and send you progress updates — so you don't have to.
+                  Your Coordinator reviews your request and sends one fixed price in rupees, with a delivery date. You approve the quote before you pay.
                 </p>
               </div>
 
@@ -417,10 +414,10 @@ export const LandingPage: React.FC = () => {
                   <Lock className="w-6 h-6 text-slate-950 dark:text-white" />
                 </div>
                 <h3 className="text-lg font-medium text-slate-950 dark:text-white tracking-tight mb-2">
-                  3. Pay Only When You're Happy
+                  3. Your Coordinator Runs the Work
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-500 leading-relaxed font-normal">
-                  Your money is held securely in escrow. It's only released after you review and approve each piece of work. No surprises, no disputes.
+                  Experts do the work. Your Coordinator manages them, checks quality, and answers you in your project chat. Need changes? Ask in the chat.
                 </p>
               </div>
             </div>
@@ -461,7 +458,7 @@ export const LandingPage: React.FC = () => {
               <div className="lg:col-span-5 relative rounded-3xl overflow-hidden min-h-[360px] sm:min-h-[480px] lg:min-h-[580px] shadow-sm group">
                 <img
                   src="https://images.unsplash.com/photo-1522071820081-009f0129c71c?w=900&auto=format&fit=crop&q=80"
-                  alt="Client and Supervisor Collaboration"
+                  alt="Team working together"
                   className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent flex flex-col justify-end p-6 sm:p-8">
@@ -472,14 +469,14 @@ export const LandingPage: React.FC = () => {
                     Always Know What's <br />Happening With Your Project
                   </h3>
                   <p className="text-xs text-slate-200 mt-2 leading-relaxed font-normal">
-                    Chat with your project lead anytime. Get quick updates, share feedback, and preview finished work before you say yes.
+                    Chat with your Coordinator anytime. Get quick updates, share feedback, and ask for revisions in the same chat.
                   </p>
                 </div>
               </div>
 
               {/* Right Column (7 cols): Split Top & Bottom */}
               <div className="lg:col-span-7 flex flex-col gap-6">
-                {/* Top Sub-Card: Supervisor Team Coordination */}
+                {/* Top Sub-Card: Coordinator Team Management */}
                 <div className="bg-[#FDECE7] dark:bg-[#24130F] rounded-3xl p-6 sm:p-8 border border-[#FCD3C9] dark:border-[#4D2319] flex flex-col md:flex-row items-center justify-between gap-6">
                   <div className="w-full md:w-5/12">
                     <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white mb-3">
@@ -489,38 +486,36 @@ export const LandingPage: React.FC = () => {
                       We Pick the Team & Handle All the Daily Work
                     </h3>
                     <p className="text-xs text-slate-600 dark:text-slate-300 mt-2 leading-relaxed">
-                      No hiring headaches, no daily follow-ups, no tech confusion. Your project lead takes care of everything.
+                      No hiring headaches, no daily follow-ups, no tech confusion. Your Coordinator takes care of everything.
                     </p>
                   </div>
 
-                  {/* Floating Supervisor Match Preview */}
+                  {/* Floating Coordinator Preview */}
                   <div className="w-full md:w-7/12 bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
                     <div className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-150 text-[11px] text-slate-500 mb-3">
                       <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Your Dedicated Project Lead</span>
+                      <span>Your Coordinator</span>
                     </div>
 
                     <div className="p-2.5 rounded-xl bg-[#FEF3F0] border border-[#FCD3C9] dark:bg-[#2A1713] dark:border-[#4E271D] mb-3 flex items-center justify-between">
                       <div className="flex items-center gap-2.5">
-                        <img
-                          className="w-8 h-8 rounded-full object-cover border"
-                          src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=80&auto=format&fit=crop&q=80"
-                          alt="Arjun Mehta"
-                        />
+                        <div className="w-8 h-8 rounded-full border bg-white dark:bg-[#3A1F18] text-[#EE6B50] flex items-center justify-center shrink-0">
+                          <ShieldCheck className="w-4 h-4" />
+                        </div>
                         <div>
-                          <p className="text-xs font-bold text-slate-900 dark:text-slate-100">Arjun Mehta</p>
-                          <p className="text-[10px] text-slate-500">Project Lead ⭐ 4.9</p>
+                          <p className="text-xs font-bold text-slate-900 dark:text-slate-100">Coordinator</p>
+                          <p className="text-[10px] text-slate-500">Manages your experts</p>
                         </div>
                       </div>
                       <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
-                        Active Lead
+                        Active
                       </span>
                     </div>
 
                     <div className="space-y-1.5 text-[11px] text-slate-600">
                       <div className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-white/10">
                         <span>Design & Page Screens</span>
-                        <span className="font-semibold text-emerald-600">Checked & Approved</span>
+                        <span className="font-semibold text-emerald-600">Quality Checked</span>
                       </div>
                       <div className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-white/10">
                         <span>Building the Features</span>
@@ -536,12 +531,12 @@ export const LandingPage: React.FC = () => {
 
                 {/* Bottom Sub-Row: 2 Cards (White Task Card + Cyan Overview Card) */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6 flex-1">
-                  {/* Card 1: Detailed Milestone Deliverable Card */}
+                  {/* Card 1: Project Status Card */}
                   <div className="bg-white dark:bg-[#0D0D0E] rounded-3xl p-6 border border-slate-200/80 dark:border-white/10 shadow-xs flex flex-col justify-between">
                     <div>
                       <div className="flex items-center justify-between mb-3">
                         <div className="flex items-center gap-1.5 bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full text-[10px] font-semibold">
-                          <span>🔔 Ready for Review</span>
+                          <span>Ready for Review</span>
                         </div>
                         <span className="text-slate-400 text-sm">⋮</span>
                       </div>
@@ -552,18 +547,18 @@ export const LandingPage: React.FC = () => {
 
                       <div className="mt-4">
                         <div className="flex justify-between text-[11px] text-slate-500 font-normal mb-1">
-                          <span>Step 2 of 3 Progress</span>
-                          <span className="font-semibold text-slate-900 dark:text-slate-100">68%</span>
+                          <span>Stage 3 of 5: In progress</span>
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">3/5</span>
                         </div>
                         <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                          <div className="h-full bg-emerald-500 rounded-full w-[68%]" />
+                          <div className="h-full bg-emerald-500 rounded-full w-[60%]" />
                         </div>
                       </div>
                     </div>
 
                     <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
                       <div className="flex items-center gap-1">
-                        <span className="text-[11px] text-slate-600 font-medium">Lead: Arjun Mehta</span>
+                        <span className="text-[11px] text-slate-600 font-medium">Coordinator assigned</span>
                       </div>
                       <div className="flex items-center gap-2 text-[10px] text-slate-400">
                         <span className="flex items-center gap-1">
@@ -576,13 +571,13 @@ export const LandingPage: React.FC = () => {
                   {/* Card 2: Soft Cyan Overview Card */}
                   <div className="bg-[#E2F7FD] dark:bg-[#081B26] rounded-3xl p-6 border border-[#CEEFF8] dark:border-[#13425A] flex flex-col justify-center items-start">
                     <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-[#38BDF8] text-white mb-3">
-                      Quick Approvals
+                      Easy Revisions
                     </span>
                     <h3 className="text-xl font-normal text-slate-950 dark:text-white leading-snug">
-                      Approve Finished Steps in One Click
+                      Ask for Changes in the Chat
                     </h3>
                     <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                      Preview what's ready, give your thumbs up, and release payments whenever you're satisfied.
+                      Look at what's ready, tell your Coordinator what to change, and get it revised.
                     </p>
                   </div>
                 </div>
@@ -609,7 +604,7 @@ export const LandingPage: React.FC = () => {
               From Your Idea to a Finished Product
             </h2>
             <p className="mt-2.5 text-sm sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
-              You submit a request. We match you with a supervisor and the right team. Work happens. You review and approve. Payments only release when you're satisfied.
+              You submit a request. Your Coordinator sends one fixed quote. You pay, experts do the work, and your Coordinator checks it before it reaches you.
             </p>
 
             {/* Full-Width Organic Root Integration Network */}
@@ -635,7 +630,7 @@ export const LandingPage: React.FC = () => {
               Simple Guides to Bring Your Ideas to Life
             </h2>
             <p className="mt-2.5 text-xs sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
-              Learn how to get your app or website built stress-free — from keeping your budget safe to reviewing completed work step by step.
+              Learn how to get your app or website built stress-free, from writing a clear request to reviewing completed work step by step.
             </p>
 
             {/* 5-Card Blog Grid */}
@@ -652,7 +647,7 @@ export const LandingPage: React.FC = () => {
                     Hiring Advice
                   </span>
                   <h4 className="text-sm font-medium text-white leading-snug">
-                    Why Hiring Freelancers on Your Own is Hard — And the Better Way
+                    Why Hiring Freelancers on Your Own is Hard, and the Better Way
                   </h4>
                 </div>
               </div>
@@ -683,10 +678,10 @@ export const LandingPage: React.FC = () => {
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex flex-col justify-end p-5 sm:p-6">
                   <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#D4F870] text-slate-950 font-semibold w-fit mb-2">
-                    Safe Payments
+                    Clear Pricing
                   </span>
                   <h4 className="text-sm font-medium text-white leading-snug">
-                    How Your Money Stays Protected Until You Approve the Work
+                    How One Fixed Quote Keeps Your Costs Clear
                   </h4>
                 </div>
               </div>
@@ -1095,7 +1090,7 @@ export const LandingPage: React.FC = () => {
               How AssignX Delivers Your Project
             </h3>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
-              From your first request to the finished product: See how a dedicated supervisor manages the team, checks the quality, and only releases payment when you approve.
+              From your first request to the finished product: see how your Coordinator sends one fixed quote, manages the experts, and checks the quality.
             </p>
 
             {/* Video Player Container */}
@@ -1116,23 +1111,23 @@ export const LandingPage: React.FC = () => {
                 <span className="text-[10px] font-bold text-[#EE6B50] uppercase tracking-wider block">Step 01</span>
                 <p className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">Tell Us What You Need</p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                  A simple form helps you describe your project & set a budget.
+                  A simple form helps you describe your project and pick a category.
                 </p>
               </div>
 
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200/80 dark:border-white/10">
                 <span className="text-[10px] font-bold text-emerald-500 uppercase tracking-wider block">Step 02</span>
-                <p className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">Supervisor Manages Everything</p>
+                <p className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">Approve One Fixed Quote</p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                  A project lead runs the team & checks work quality for you.
+                  Your Coordinator sends one price in rupees, with a delivery date.
                 </p>
               </div>
 
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200/80 dark:border-white/10">
                 <span className="text-[10px] font-bold text-indigo-500 uppercase tracking-wider block">Step 03</span>
-                <p className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">Review & Pay Only If Happy</p>
+                <p className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">Your Coordinator Runs It</p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                  Your money is safe. It's only released when you approve.
+                  Experts do the work. Your Coordinator checks quality for you.
                 </p>
               </div>
             </div>
@@ -1156,7 +1151,7 @@ export const LandingPage: React.FC = () => {
         </div>
       )}
 
-      {/* ── Quick Create Work Modal (Landing Page — first-time visitor flow) ── */}
+      {/* ── Quick Create Work Modal (Landing Page: first-time visitor flow) ── */}
       <QuickCreateModal isOpen={showQuickCreate} onClose={() => setShowQuickCreate(false)} />
     </div>
   );

@@ -12,7 +12,6 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { useNavigation } from '../../context/NavigationContext';
-import { useApp } from '../../context/AppContext';
 
 interface HeroWorkflowProps {
   children: React.ReactNode;
@@ -20,10 +19,8 @@ interface HeroWorkflowProps {
 
 export const HeroWorkflow: React.FC<HeroWorkflowProps> = ({ children }) => {
   const { navigate } = useNavigation();
-  const { login } = useApp();
 
   const handleCategoryClick = () => {
-    login();
     navigate('/create');
   };
 
@@ -253,7 +250,7 @@ export const HeroWorkflow: React.FC<HeroWorkflowProps> = ({ children }) => {
             <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-300 font-medium">
               <span className="flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span>Sprint Guaranteed</span>
+                <span>Fixed quote</span>
               </span>
               <span className="font-semibold text-[#EE6B50] group-hover:translate-x-0.5 transition-transform">Get Done ➔</span>
             </div>

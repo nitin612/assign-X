@@ -9,10 +9,10 @@ import {
   Palette,
   X,
   ChevronRight,
-  CheckCircle2
+  CheckCircle2,
+  ShieldCheck
 } from 'lucide-react';
 import { useNavigation } from '../../context/NavigationContext';
-import { useApp } from '../../context/AppContext';
 import heroBackgroundVideo from '../../assets/backvideo.mp4';
 
 interface SuggestionItem {
@@ -20,12 +20,6 @@ interface SuggestionItem {
   category: string;
   icon: React.ElementType;
   duration: string;
-  budget: string;
-  leadSupervisor: {
-    name: string;
-    role: string;
-    avatar: string;
-  };
 }
 
 const POPULAR_TAGS = [
@@ -53,76 +47,45 @@ const SEARCH_SUGGESTIONS: SuggestionItem[] = [
     category: 'Website Development',
     icon: Code2,
     duration: '5-7 Days Sprint',
-    budget: '₹65,000',
-    leadSupervisor: {
-      name: 'Arjun Mehta',
-      role: 'Principal Architect',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&auto=format&fit=crop&q=80',
-    },
   },
   {
     query: '4K Commercial Video Editing, 3D Motion & Viral Reels for Launch',
     category: 'Video Editing',
     icon: Video,
     duration: '3-4 Days Sprint',
-    budget: '₹45,000',
-    leadSupervisor: {
-      name: 'Elena Rostova',
-      role: 'Creative Director',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80',
-    },
   },
   {
     query: 'Autonomous AI Customer Support Agent with LangChain & Vector RAG',
     category: 'AI & Automation',
     icon: Bot,
     duration: '4-6 Days Sprint',
-    budget: '₹85,000',
-    leadSupervisor: {
-      name: 'Devansh Joshi',
-      role: 'AI Systems Lead',
-      avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=100&auto=format&fit=crop&q=80',
-    },
   },
   {
     query: 'Cross-Platform Mobile App in React Native with Biometric Auth',
     category: 'Mobile App Development',
     icon: Smartphone,
     duration: '8-12 Days Sprint',
-    budget: '₹1,20,000',
-    leadSupervisor: {
-      name: 'Priya Sharma',
-      role: 'Mobile Engineering Lead',
-      avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=100&auto=format&fit=crop&q=80',
-    },
   },
   {
     query: 'Figma UI/UX Design System & High-Fidelity Clickable Prototype',
     category: 'UI/UX Design',
     icon: Palette,
     duration: '3-5 Days Sprint',
-    budget: '₹40,000',
-    leadSupervisor: {
-      name: 'Sophia Chen',
-      role: 'Lead Product Designer',
-      avatar: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=100&auto=format&fit=crop&q=80',
-    },
   },
 ];
 
 const TRUSTED_COMPANIES = [
   { name: 'Vercel', icon: '▲', color: 'text-slate-800 dark:text-white' },
   { name: 'Stripe', icon: 'S', color: 'text-indigo-600 dark:text-indigo-400 font-bold font-serif' },
-  { name: 'Supabase', icon: '⚡', color: 'text-emerald-500' },
+  { name: 'Supabase', icon: '◆', color: 'text-emerald-500' },
   { name: 'Databricks', icon: '▤', color: 'text-red-500' },
   { name: 'Linear', icon: '⌘', color: 'text-violet-500' },
-  { name: 'Retool', icon: '⚙', color: 'text-sky-500' },
-  { name: 'Loom', icon: '✳', color: 'text-pink-500' },
+  { name: 'Retool', icon: '◎', color: 'text-sky-500' },
+  { name: 'Loom', icon: '✱', color: 'text-pink-500' },
 ];
 
 export const FiverrHeroSection: React.FC<{ onOpenDemo?: () => void }> = () => {
   const { navigate } = useNavigation();
-  const { login } = useApp();
 
   // Search input state
   const [searchQuery, setSearchQuery] = useState('');
@@ -167,7 +130,6 @@ export const FiverrHeroSection: React.FC<{ onOpenDemo?: () => void }> = () => {
 
   const handleSearchSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    login();
     const queryParam = searchQuery.trim()
       ? `?prompt=${encodeURIComponent(searchQuery.trim())}`
       : '';
@@ -175,7 +137,6 @@ export const FiverrHeroSection: React.FC<{ onOpenDemo?: () => void }> = () => {
   };
 
   const handleSelectSuggestion = (suggestion: SuggestionItem) => {
-    login();
     const queryParam = `?category=${encodeURIComponent(
       suggestion.category
     )}&prompt=${encodeURIComponent(suggestion.query)}`;
@@ -183,7 +144,6 @@ export const FiverrHeroSection: React.FC<{ onOpenDemo?: () => void }> = () => {
   };
 
   const handlePopularTagClick = (tag: (typeof POPULAR_TAGS)[0]) => {
-    login();
     const queryParam = `?category=${encodeURIComponent(tag.category)}`;
     navigate(`/create${queryParam}`);
   };
@@ -222,7 +182,7 @@ export const FiverrHeroSection: React.FC<{ onOpenDemo?: () => void }> = () => {
               Assign any task. <br />
               Done by vetted talent. <br />
               <span className="bg-gradient-to-r from-[#FF758F] via-[#FA795C] to-[#F6CF57] bg-clip-text text-transparent font-bold">
-                Supervised by tech leads.
+                Managed by your Coordinator.
               </span>
             </h1>
 
@@ -291,13 +251,13 @@ export const FiverrHeroSection: React.FC<{ onOpenDemo?: () => void }> = () => {
                   <div className="absolute top-full left-0 right-0 mt-2 bg-white dark:bg-[#121216] rounded-2xl border border-slate-200 dark:border-white/10 shadow-2xl z-40 p-2.5 sm:p-4 animate-fade-in backdrop-blur-2xl text-slate-900 dark:text-white">
                     <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100 dark:border-white/10">
                       <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">
-                        ⚡ Quick Start Project Templates
+                        Quick Start Project Templates
                       </span>
                       <button
                         onClick={() => setIsSearchFocused(false)}
                         className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                       >
-                        Close ✕
+                        Close
                       </button>
                     </div>
 
@@ -329,7 +289,7 @@ export const FiverrHeroSection: React.FC<{ onOpenDemo?: () => void }> = () => {
                                   <span>{item.duration}</span>
                                   <span>•</span>
                                   <span className="font-semibold text-slate-900 dark:text-slate-200">
-                                    Est. {item.budget}
+                                    Fixed quote
                                   </span>
                                 </div>
                               </div>
@@ -337,13 +297,11 @@ export const FiverrHeroSection: React.FC<{ onOpenDemo?: () => void }> = () => {
 
                             <div className="flex items-center gap-2 shrink-0">
                               <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-600 bg-slate-100 dark:bg-zinc-800 px-2 py-1 rounded-md">
-                                <img
-                                  src={item.leadSupervisor.avatar}
-                                  alt={item.leadSupervisor.name}
-                                  className="w-4 h-4 rounded-full object-cover"
-                                />
+                                <span className="w-4 h-4 rounded-full bg-orange-50 dark:bg-zinc-700 text-[#EE6B50] flex items-center justify-center shrink-0">
+                                  <ShieldCheck className="w-2.5 h-2.5" />
+                                </span>
                                 <span className="font-medium text-slate-700 dark:text-slate-300">
-                                  {item.leadSupervisor.name}
+                                  Coordinator
                                 </span>
                               </div>
                               <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
@@ -376,15 +334,15 @@ export const FiverrHeroSection: React.FC<{ onOpenDemo?: () => void }> = () => {
               <div className="mt-3.5 sm:mt-5 pt-3 sm:pt-4 border-t border-white/10 flex flex-wrap items-center gap-x-4 sm:gap-x-6 gap-y-1.5 text-[10.5px] sm:text-xs text-slate-300">
                 <span className="flex items-center gap-1.5">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Dedicated Tech Supervisor</span>
+                  <span>A Coordinator runs your project</span>
                 </span>
                 <span className="flex items-center gap-1.5">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>100% Escrow Protection</span>
+                  <span>One fixed price, agreed before work starts</span>
                 </span>
                 <span className="flex items-center gap-1.5">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Guaranteed Sprint Turnaround</span>
+                  <span>Delivery date in your quote</span>
                 </span>
               </div>
             </div>
