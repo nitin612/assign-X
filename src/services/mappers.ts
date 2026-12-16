@@ -18,7 +18,16 @@ import type {
 } from '../types';
 import { API_ORIGIN } from './apiClient';
 import { toLocalDate } from '../lib/dates';
-import { budgetFromApi } from '../lib/budget';
+import {
+  PRD_CATEGORIES,
+  fromApiCategory,
+  getPrdCategory,
+  isPrdCategorySlug,
+  resolvePrdCategorySlug,
+  toApiCategory,
+  type PrdCategorySlug,
+  type UrgencyTier,
+} from '../config/prdCategories';
 import type {
   ApiCategoryCard,
   ApiChatMessage,
@@ -28,6 +37,7 @@ import type {
   ApiTicket,
   ApiUploadedFile,
   ApiUser,
+  PrdProjectStatus,
 } from './types';
 
 /* ---------------- Categories ---------------- */
@@ -44,68 +54,77 @@ export const CATEGORY_VALUES: WorkCategory[] = [
   'OTHER',
 ];
 
-/** Used until GET /work/categories answers, and if it fails. */
-export const FALLBACK_CATEGORIES: Category[] = [
-  { value: 'WEBSITE_DEVELOPMENT', label: 'Website Development', icon: 'Globe', color: '#6366F1', bgColor: '#EEF2FF', description: 'Websites, web apps and online stores.' },
-  { value: 'MOBILE_APP_DEVELOPMENT', label: 'Mobile App Development', icon: 'Smartphone', color: '#3B82F6', bgColor: '#EFF6FF', description: 'iOS and Android apps.' },
-  { value: 'UI_UX_DESIGN', label: 'UI/UX Design', icon: 'Layout', color: '#8B7CF8', bgColor: '#F5F3FF', description: 'Prototypes, design systems and wireframes.' },
-  { value: 'GRAPHIC_DESIGN', label: 'Graphic Design', icon: 'Palette', color: '#EC4899', bgColor: '#FDF2F8', description: 'Logos, brand identity and marketing assets.' },
-  { value: 'VIDEO_EDITING', label: 'Video Editing', icon: 'Video', color: '#F59E0B', bgColor: '#FEF3C7', description: 'Editing, motion graphics and short-form video.' },
-  { value: 'AI_AUTOMATION', label: 'AI & Automation', icon: 'Bot', color: '#10B981', bgColor: '#ECFDF5', description: 'AI agents, integrations and workflow automation.' },
-  { value: 'DIGITAL_MARKETING', label: 'Digital Marketing', icon: 'Megaphone', color: '#EF4444', bgColor: '#FEF2F2', description: 'SEO, ad creatives and conversion work.' },
-  { value: 'CONTENT_WRITING', label: 'Content Writing', icon: 'PenTool', color: '#0891B2', bgColor: '#ECFEFF', description: 'Copy, product docs and brand writing.' },
-  { value: 'OTHER', label: 'Other', icon: 'Cpu', color: '#475569', bgColor: '#F1F5F9', description: 'Anything else, or a mix of skills.' },
-];
+/** PRD 8+1 categories used across the UI. */
+export const FALLBACK_CATEGORIES: Category[] = PRD_CATEGORIES.map((c) => ({
+  value: c.apiCategory,
+  slug: c.slug,
+  label: c.label,
+  expertLabel: c.expertLabel,
+  description: c.descriptor,
+  icon: c.icon,
+  color: c.color,
+  bgColor: c.bgColor,
+}));
 
 const isCategory = (v: unknown): v is WorkCategory => typeof v === 'string' && (CATEGORY_VALUES as string[]).includes(v);
 
-export function categoryLabel(value: WorkCategory | string | undefined): string {
-  return FALLBACK_CATEGORIES.find((c) => c.value === value)?.label ?? 'Other';
+export function categoryLabel(value: WorkCategory | PrdCategorySlug | string | undefined): string {
+  if (!value) return 'Something Else';
+  if (isPrdCategorySlug(value)) return getPrdCategory(value).label;
+  if (isCategory(value)) return getPrdCategory(fromApiCategory(value)).label;
+  const resolved = resolvePrdCategorySlug(value);
+  return resolved ? getPrdCategory(resolved).label : 'Something Else';
 }
 
-/** Turns an enum value or a display label ("AI & Automation", "Website Development") into the backend enum. */
+/** Turns a slug, enum value, or display label into the closest backend enum. */
 export function toWorkCategory(input: string | undefined | null): WorkCategory | null {
   if (!input) return null;
   const raw = input.trim();
   if (isCategory(raw)) return raw;
-  const norm = raw.toLowerCase().replace(/&/g, 'and').replace(/[^a-z]+/g, ' ').trim();
-  const byLabel = FALLBACK_CATEGORIES.find((c) => c.label.toLowerCase().replace(/&/g, 'and').replace(/[^a-z]+/g, ' ').trim() === norm);
-  if (byLabel) return byLabel.value;
-  const alias: Record<string, WorkCategory> = {
-    'ai and automation': 'AI_AUTOMATION',
-    'ui ux design': 'UI_UX_DESIGN',
-    'web development': 'WEBSITE_DEVELOPMENT',
-    'mobile app': 'MOBILE_APP_DEVELOPMENT',
-  };
-  return alias[norm] ?? null;
+  const slug = resolvePrdCategorySlug(raw);
+  if (slug) return toApiCategory(slug);
+  return null;
 }
 
 /** Maps a /work/categories card. The named supervisor the backend attaches is ignored on purpose. */
 export function mapCategory(raw: ApiCategoryCard): Category | null {
   if (!isCategory(raw.enumValue)) return null;
+  const prd = getPrdCategory(fromApiCategory(raw.enumValue));
   return {
     value: raw.enumValue,
-    label: raw.category,
-    description: raw.description,
-    icon: raw.icon,
-    color: raw.color,
-    bgColor: raw.bgColor,
+    slug: prd.slug,
+    label: prd.label,
+    expertLabel: prd.expertLabel,
+    description: raw.description || prd.descriptor,
+    icon: raw.icon || prd.icon,
+    color: raw.color || prd.color,
+    bgColor: raw.bgColor || prd.bgColor,
   };
 }
 
-/* ---------------- Status ---------------- */
+/* ---------------- Status (PRD 9.2 & 17.4) ---------------- */
 
 export const STATUS_LABEL: Record<ProjectStatus, string> = {
   DRAFT: 'Draft',
-  UNDER_REVIEW: 'Waiting for quote',
-  AWAITING_QUOTE: 'Waiting for quote',
+  UNDER_REVIEW: 'Preparing your quote',
+  AWAITING_QUOTE: 'Preparing your quote',
   AWAITING_PAYMENT: 'Quote ready',
   IN_PROGRESS: 'In progress',
-  IN_REVIEW: 'Quality check',
-  DELIVERED: 'Delivered',
-  REVISION_REQUESTED: 'Revision requested',
+  IN_REVIEW: 'Final checks',
+  DELIVERED: 'Ready for your approval',
+  REVISION_REQUESTED: 'In progress',
   COMPLETED: 'Completed',
   CANCELLED: 'Cancelled',
+};
+
+export const PRD_STATUS_LABEL: Record<PrdProjectStatus, string> = {
+  awaiting_quote: 'Preparing your quote',
+  awaiting_payment: 'Quote ready',
+  in_progress: 'In progress',
+  in_review: 'Final checks',
+  delivered: 'Ready for your approval',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
 };
 
 export type StatusTone = 'neutral' | 'info' | 'warning' | 'success' | 'danger';
@@ -118,14 +137,65 @@ export const STATUS_TONE: Record<ProjectStatus, StatusTone> = {
   IN_PROGRESS: 'info',
   IN_REVIEW: 'info',
   DELIVERED: 'warning',
-  REVISION_REQUESTED: 'warning',
+  REVISION_REQUESTED: 'info',
   COMPLETED: 'success',
   CANCELLED: 'danger',
 };
 
 const STATUSES = Object.keys(STATUS_LABEL) as ProjectStatus[];
-const toStatus = (s: unknown): ProjectStatus =>
-  typeof s === 'string' && (STATUSES as string[]).includes(s) ? (s as ProjectStatus) : 'UNDER_REVIEW';
+
+const PRD_TO_API_STATUS: Record<PrdProjectStatus, ProjectStatus> = {
+  awaiting_quote: 'AWAITING_QUOTE',
+  awaiting_payment: 'AWAITING_PAYMENT',
+  in_progress: 'IN_PROGRESS',
+  in_review: 'IN_REVIEW',
+  delivered: 'DELIVERED',
+  completed: 'COMPLETED',
+  cancelled: 'CANCELLED',
+};
+
+export function toPrdStatus(status: ProjectStatus | PrdProjectStatus | string | undefined): PrdProjectStatus | 'DRAFT' | string {
+  switch (status) {
+    case 'awaiting_quote':
+    case 'UNDER_REVIEW':
+    case 'AWAITING_QUOTE':
+      return 'awaiting_quote';
+    case 'DRAFT':
+    case 'draft':
+      return 'DRAFT';
+    case 'awaiting_payment':
+    case 'AWAITING_PAYMENT':
+      return 'awaiting_payment';
+    case 'in_progress':
+    case 'IN_PROGRESS':
+    case 'REVISION_REQUESTED':
+      return 'in_progress';
+    case 'in_review':
+    case 'IN_REVIEW':
+      return 'in_review';
+    case 'delivered':
+    case 'DELIVERED':
+      return 'delivered';
+    case 'completed':
+    case 'COMPLETED':
+      return 'completed';
+    case 'cancelled':
+    case 'CANCELLED':
+      return 'cancelled';
+    default:
+      return typeof status === 'string' && status.trim() ? status.trim() : 'DRAFT';
+  }
+}
+
+const toStatus = (s: unknown): ProjectStatus => {
+  if (typeof s === 'string') {
+    const trimmed = s.trim();
+    if ((STATUSES as string[]).includes(trimmed)) return trimmed as ProjectStatus;
+    if (trimmed in PRD_TO_API_STATUS) return PRD_TO_API_STATUS[trimmed as PrdProjectStatus];
+    if (trimmed) return trimmed as ProjectStatus;
+  }
+  return 'DRAFT';
+};
 
 /* ---------------- Money and dates ---------------- */
 
@@ -193,9 +263,12 @@ export function formatBytes(bytes: number): string {
 
 const opt = (v: string | null | undefined): string | undefined => (v == null || v === '' ? undefined : v);
 
+const SEGMENTS = new Set(['individual', 'business', 'agency', 'other']);
+
 export function mapUser(raw: ApiUser): UserProfile {
   const fullName =
     opt(raw.fullName) || [raw.firstName, raw.lastName].filter(Boolean).join(' ').trim() || raw.email.split('@')[0];
+  const segment = raw.segment && SEGMENTS.has(raw.segment) ? (raw.segment as UserProfile['segment']) : undefined;
   return {
     id: raw.id,
     email: raw.email,
@@ -203,11 +276,12 @@ export function mapUser(raw: ApiUser): UserProfile {
     firstName: opt(raw.firstName),
     lastName: opt(raw.lastName),
     phoneE164: opt(raw.phoneE164),
+    dateOfBirth: opt(raw.dateOfBirth),
+    segment,
+    businessName: opt(raw.businessName),
+    gstin: opt(raw.gstin),
     avatarUrl: opt(raw.avatarUrl),
-    designation: opt(raw.designation),
-    department: opt(raw.department),
     timezone: opt(raw.timezone),
-    twoFactorEnabled: Boolean(raw.twoFactorEnabled),
     createdAt: raw.createdAt,
   };
 }
@@ -241,31 +315,57 @@ const TIMELINE: Record<string, Project['timelineType']> = { ASAP: 'asap', DEADLI
 export function mapProject(raw: ApiProject): Project {
   const quoteOk =
     typeof raw.quoteAmountMinor === 'number' && raw.quoteAmountMinor > 0 && (raw.quoteCurrency ?? 'INR') === 'INR';
+  const apiCat: WorkCategory = isCategory(raw.category) ? raw.category : 'OTHER';
+  const prdCategory = isPrdCategorySlug(raw.prdCategory) ? raw.prdCategory : fromApiCategory(apiCat);
+  const status = toStatus(raw.status);
+  const prdStatus = toPrdStatus(status);
+  const urgencyRaw = typeof raw.urgency === 'string' ? raw.urgency.toLowerCase() : '';
+  const urgency: UrgencyTier | undefined =
+    urgencyRaw === 'standard' || urgencyRaw === 'express' || urgencyRaw === 'urgent' ? urgencyRaw : undefined;
+
   return {
     id: raw.id,
     projectCode: raw.projectCode,
-    title: raw.title || 'Untitled request',
-    category: isCategory(raw.category) ? raw.category : 'OTHER',
-    status: toStatus(raw.status),
+    title: raw.title || 'Untitled task',
+    category: apiCat,
+    prdCategory,
+    status,
+    prdStatus,
     outcomeDescription: raw.outcomeDescription ?? '',
     detailedDescription: opt(raw.detailedDescription),
+    categoryAnswers: raw.categoryAnswers && typeof raw.categoryAnswers === 'object' ? raw.categoryAnswers : undefined,
     requiredFeatures: Array.isArray(raw.requiredFeatures) ? raw.requiredFeatures : [],
     referenceLinks: Array.isArray(raw.referenceLinks) ? raw.referenceLinks : [],
     preferredTech: opt(raw.preferredTech),
     additionalNotes: opt(raw.additionalNotes),
+    urgency,
     timelineType: raw.timelineType ? TIMELINE[String(raw.timelineType).toUpperCase()] : undefined,
-    // The backend stores the chosen day at 00:00 UTC; keep it as that day.
-    deadlineDate: raw.deadlineDate ? raw.deadlineDate.slice(0, 10) : undefined,
+    deadlineDate: raw.deadlineDate ? raw.deadlineDate.slice(0, 10) : raw.deadlineUtc ? raw.deadlineUtc.slice(0, 10) : undefined,
+    deadlineUtc: opt(raw.deadlineUtc),
     deadlineText: opt(raw.deadlineText),
     attachments: Array.isArray(raw.attachments) ? raw.attachments.map(mapProjectAttachment) : [],
-    budget: budgetFromApi(raw),
     quote: quoteOk
       ? {
           price: { amountMinor: raw.quoteAmountMinor as number, currency: 'INR' },
           expiresAt: opt(raw.quoteExpiresAt),
           note: opt(raw.quoteNote),
+          deliveryDurationHours: typeof raw.deliveryDurationHours === 'number' ? raw.deliveryDurationHours : undefined,
         }
       : undefined,
+    creditsAppliedInr: typeof raw.creditsAppliedInr === 'number' ? raw.creditsAppliedInr : undefined,
+    invoiceNumber: opt(raw.invoiceNumber),
+    progressPercent: typeof raw.progressPercent === 'number' ? raw.progressPercent : undefined,
+    progressLabel: opt(raw.progressLabel),
+    progressUpdatedAt: opt(raw.progressUpdatedAt),
+    flagCount: typeof raw.flagCount === 'number' ? raw.flagCount : 0,
+    revisionCount: typeof raw.revisionCount === 'number' ? raw.revisionCount : 0,
+    unreadCount: typeof raw.unreadCount === 'number' ? raw.unreadCount : 0,
+    paidAt: opt(raw.paidAt),
+    deliveredAt: opt(raw.deliveredAt),
+    approvedAt: opt(raw.approvedAt),
+    cancelledAt: opt(raw.cancelledAt),
+    cancellationReason: opt(raw.cancellationReason),
+    refundStatus: opt(raw.refundStatus),
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
   };
@@ -334,10 +434,11 @@ export function mapChatMessage(raw: ApiChatMessage): ChatMessage {
   };
 }
 
-/** "As soon as possible", "By 30 Oct 2026" or "Flexible". */
-export function describeTimeline(p: { timelineType?: 'asap' | 'deadline' | 'flexible'; deadlineDate?: string; deadlineText?: string }): string {
+/** "No fixed deadline", "By 30 Oct 2026" or "As soon as possible". */
+export function describeTimeline(p: { timelineType?: 'asap' | 'deadline' | 'flexible'; deadlineDate?: string; deadlineUtc?: string; deadlineText?: string }): string {
+  if (p.deadlineUtc) return `By ${formatDateTime(p.deadlineUtc)}`;
   if (p.deadlineDate) return `By ${formatDate(p.deadlineDate)}`;
-  if (p.timelineType === 'asap') return 'As soon as possible';
+  if (p.timelineType === 'asap') return 'Within 24 hours';
   if (p.deadlineText) return p.deadlineText;
-  return 'Flexible';
+  return 'No fixed deadline';
 }

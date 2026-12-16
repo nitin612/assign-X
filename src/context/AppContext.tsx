@@ -35,7 +35,7 @@ interface AppContextType {
 
   // Work
   categories: Category[];
-  /** Requests created or opened in this tab. There is no list endpoint yet (backend PRJ-002). */
+  /** Requests created or opened in this tab. There is no list endpoint yet. */
   recentProjects: Project[];
   rememberProject: (project: Project) => void;
   drafts: Loadable<Project[]>;
@@ -97,7 +97,8 @@ function readSidebarPref(): boolean {
 const empty = <T,>(data: T): Loadable<T> => ({ data, state: 'idle' });
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [authStatus, setAuthStatus] = useState<AuthStatus>(() => (authService.hasSession() ? 'checking' : 'signed_out'));
+  // Always try /auth/me (and cookie/session refresh on 401) on boot so reloads preserve sessions.
+  const [authStatus, setAuthStatus] = useState<AuthStatus>('checking');
   const [currentUser, setCurrentUserState] = useState<UserProfile | null>(null);
 
   const [categories, setCategories] = useState<Category[]>(FALLBACK_CATEGORIES);
@@ -158,7 +159,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         else setAuthStatus('signed_out');
       })
       .catch(() => {
-        // Network or server error: show sign-in; tokens stay so a reload can restore the session.
         if (!cancelled) setAuthStatus('signed_out');
       });
     return () => {
@@ -166,7 +166,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [authStatus, completeSignIn]);
 
-  // A rejected refresh token ends the session everywhere.
+  // A rejected refresh token ends the session everywhere, keeping the current path for sign-in redirect.
   useEffect(
     () =>
       onSessionExpired(() => {
@@ -239,7 +239,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         Promise.allSettled(ids.map((id) => workService.getWorkRequest(id))).then((results) => {
           const found = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
           setRecentProjects((prev) => {
-            // Projects opened while this restore ran are newer: keep them, first, and prefer their copy.
             const map = new Map<string, Project>();
             [...found, ...prev].forEach((p) => map.set(p.id, p));
             const openedMeanwhile = prev.filter((p) => !ids.includes(p.id));

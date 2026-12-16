@@ -1,1158 +1,507 @@
-/* ═══════════════════════════════════════════════════════════
-   AssignX: Managed Work & Project Delivery Platform
-   UI Structure, Color Palette & Typography: 1:1 Match with Reference Design
-   Branding: Pure Text Brand ("AssignX") · No Logo Marks · No Raw Pills in Hero
-   Custom Content: Coordinator-managed delivery, one fixed quote & vetted experts
-   ═══════════════════════════════════════════════════════════ */
-import React, { useState } from 'react';
+/*
+ * AssignX Marketing Homepage (PRD Section 7):
+ * Navigation, Hero with inline submission, 4-step How it works, Categories,
+ * Why not freelancers, Human plus AI, Trust section, Final CTA, and Footer.
+ * No fabricated testimonials, ratings, logo clouds, academic work, or prices.
+ */
+import React, { useEffect, useState } from 'react';
+import { ArrowRight, Check, CheckCircle2, Eye, FileCheck2, Lock, Menu, Moon, RefreshCw, ShieldCheck, Sun, X } from 'lucide-react';
 import { useNavigation } from '../context/NavigationContext';
+import { useApp } from '../context/AppContext';
 import { useTheme } from '../context/ThemeContext';
-import {
-  Sun,
-  Moon,
-  Zap,
-  ShieldCheck,
-  Lock,
-  X,
-  Menu,
-  FileText
-} from 'lucide-react';
-import { IntegrationHub } from '../components/landing/IntegrationHub';
 import { FiverrHeroSection } from '../components/landing/FiverrHeroSection';
 import { WorkCategoriesShowcase } from '../components/landing/WorkCategoriesShowcase';
 import { ScrollBlurSection } from '../components/landing/ScrollBlurSection';
 import { BackgroundMesh } from '../components/landing/BackgroundMesh';
-import VariableFontHoverByLetter from '../components/originkit/ui/variable-font-hover';
+import { PublicFooter } from '../components/common/PublicFooter';
 import { Cards } from '../components/ui/cards';
-import { DashboardScrollShowcase } from '../components/landing/DashboardScrollShowcase';
-import { QuickCreateModal } from '../components/modals/QuickCreateModal';
+
+const FREELANCER_PAIN_POINTS = [
+  'Sorting through bids',
+  'Vetting strangers',
+  'Chasing for updates',
+  'Haggling over price',
+  'Guessing whether the work is any good',
+];
+
+const SIX_BENEFITS = [
+  {
+    title: 'Speaks your language',
+    copy: 'Talk to your coordinator in the language you are comfortable in.',
+  },
+  {
+    title: 'One point of contact',
+    copy: 'One person handles everything. No juggling profiles.',
+  },
+  {
+    title: 'Quality is their job',
+    copy: 'A supervisor checks the work before you ever see it.',
+  },
+  {
+    title: 'One fixed price',
+    copy: 'A single upfront quote. No bidding, no surprises.',
+  },
+  {
+    title: 'Money-back guarantee',
+    copy: 'If we cannot make it right, you get a refund under our guarantee.',
+  },
+  {
+    title: 'Delivery you can plan around',
+    copy: 'Every quote comes with a delivery time we commit to.',
+  },
+];
+
+const HUMAN_PLUS_AI_ROWS = [
+  {
+    justAi: 'A fast first draft',
+    assignx: "A specialist's real skill and experience",
+  },
+  {
+    justAi: 'You fact-check it yourself',
+    assignx: 'AI used as a tool, never a shortcut',
+  },
+  {
+    justAi: 'You are on the hook if it is wrong',
+    assignx: 'Checked by a supervisor before you see it',
+  },
+];
+
+const TRUST_CARDS = [
+  {
+    icon: Eye,
+    title: 'Live progress',
+    copy: 'Watch your work happen. Track progress in your dashboard and suggest changes while it is being done.',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Coordinator-checked',
+    copy: 'Nothing reaches you unreviewed. A Coordinator checks every file.',
+  },
+  {
+    icon: RefreshCw,
+    title: 'Three revisions included',
+    copy: 'Not what you wanted? Send it back. Three revisions included.',
+  },
+  {
+    icon: CheckCircle2,
+    title: 'Money-back guarantee',
+    copy: 'If we cannot make it right, you are covered by our guarantee.',
+  },
+  {
+    icon: Lock,
+    title: 'Confidential',
+    copy: 'Your work and your identity stay private.',
+  },
+  {
+    icon: FileCheck2,
+    title: 'Quality report',
+    copy: 'Written work is delivered with an originality and AI-detection report.',
+  },
+];
 
 export const LandingPage: React.FC = () => {
   const { navigate } = useNavigation();
+  const { isLoggedIn } = useApp();
   const { isDark, toggleTheme } = useTheme();
-
-  const handleAuthAndNavigate = (targetPath: string = '/dashboard') => {
-    navigate(targetPath);
-  };
-
-  // Mobile Hamburger Menu State
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  // Video Demo Modal
-  const [showDemoModal, setShowDemoModal] = useState(false);
-
-  // Quick Create Work Modal (first-time visitor flow)
-  const [showQuickCreate, setShowQuickCreate] = useState(false);
-
-  // Newsletter Form State for Priora-style Footer
-  const [newsletterEmail, setNewsletterEmail] = useState('');
-  const [newsletterSubscribed, setNewsletterSubscribed] = useState(false);
-
-
-
-  // Scroll listener to activate sticky navbar styling
   const [isScrolled, setIsScrolled] = useState(false);
 
-  React.useEffect(() => {
-    const handleScroll = () => {
-      setIsScrolled(window.scrollY > 15);
-    };
+  useEffect(() => {
+    const handleScroll = () => setIsScrolled(window.scrollY > 15);
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Testimonials Row 1 (Direct match to reference Image 1)
-  const row1Testimonials = [
-    {
-      quote:
-        "I used to start every morning answering the same question from three freelancers: 'what should I work on?' That question doesn't exist anymore.",
-      author: 'Sophia Chen',
-      role: 'Co-founder',
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&auto=format&fit=crop&q=80',
-      companyIcon: '▲',
-      companyName: 'Vercel'
-    },
-    {
-      quote:
-        'The Coordinator checks everything before it reaches me. My team doesn\'t just review the work, they actually trust it. That\'s the difference.',
-      author: 'Dan Lowe',
-      role: 'Founder',
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&auto=format&fit=crop&q=80',
-      companyIcon: '◩',
-      companyName: 'DB금융투자'
-    },
-    {
-      quote:
-        'Everyone on our team knows exactly what\'s happening because all the project details are in one place, not scattered across five different apps.',
-      author: 'Daniel Samantha',
-      role: 'CEO',
-      avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=100&auto=format&fit=crop&q=80',
-      companyIcon: '▤',
-      companyName: 'databricks'
-    },
-    {
-      quote:
-        'AssignX found a critical bug before our investor demo because the Coordinator caught it during their quality check. That single catch was worth the entire year.',
-      author: 'Robert Helios',
-      role: 'Founder',
-      avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=100&auto=format&fit=crop&q=80',
-      companyIcon: '✱',
-      companyName: 'loom'
-    }
-  ];
-
-  // Testimonials Row 2 (Direct match to reference Image 1)
-  const row2Testimonials = [
-    {
-      quote:
-        'They caught a problem that would have delayed our launch by weeks. The Coordinator explained exactly what was wrong and how they fixed it. Easy to trust.',
-      author: 'Marcus Kim',
-      role: 'Product Lead',
-      avatar: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=100&auto=format&fit=crop&q=80',
-      companyIcon: '◆',
-      companyName: 'Linear'
-    },
-    {
-      quote:
-        'One fixed price, agreed before work started, removed our worry. No surprise costs and no haggling halfway through.',
-      author: 'Elena Rostova',
-      role: 'Co-founder',
-      avatar: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=100&auto=format&fit=crop&q=80',
-      companyIcon: '◆',
-      companyName: 'Supabase'
-    },
-    {
-      quote:
-        'We got our entire project built in just 6 weeks. Quick updates from our Coordinator and careful quality checks made it feel like having our own in-house team.',
-      author: 'Aisha Patel',
-      role: 'Head of Engineering',
-      avatar: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?w=100&auto=format&fit=crop&q=80',
-      companyIcon: '◎',
-      companyName: 'retool'
-    },
-    {
-      quote:
-        'Not once did we argue about what was included or what was extra. Everything was agreed upfront in one fixed quote, with a clear delivery date.',
-      author: 'David Vance',
-      role: 'Director of Tech',
-      avatar: 'https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?w=100&auto=format&fit=crop&q=80',
-      companyIcon: 'S',
-      companyName: 'stripe'
-    }
-  ];
-
   return (
-    <div className="min-h-screen w-full bg-[#FAF8F5] dark:bg-[#000000] text-slate-900 dark:text-slate-100 font-sans selection:bg-amber-200 dark:selection:bg-indigo-900 selection:text-slate-900 dark:selection:text-white overflow-x-clip relative transition-colors duration-300">
-      {/* Whole Background Ambient Mesh Gradient & Micro-Grid Canvas */}
+    <div className="min-h-screen w-full bg-[#FAF8F5] dark:bg-[#07070A] text-slate-900 dark:text-slate-100 font-sans overflow-x-clip relative transition-colors">
       <BackgroundMesh />
 
-      {/* ─────────────────────────────────────────────────────────────
-          1. Clean Navbar (Fixed Top, Sticking Reliably During Scroll)
-             * Brand: Pure text "AssignX" (No Logo Icon, No Subtitle)
-             * Navigation: Home, Feature ▾, Pricing, Contact, Blog
-             * Actions: Login + Purple Pill CTA ("Try 7 Day Trial" / "Get Started")
-             * Dynamic scroll transition: seamless at top, frosted glass on scroll
-          ───────────────────────────────────────────────────────────── */}
+      {/* 1. Navigation */}
       <header
-        className={`fixed top-0 left-0 right-0 z-50 w-full transition-all duration-200 ${isScrolled
-          ? 'bg-[#FAF8F5]/90 dark:bg-[#000000]/90 backdrop-blur-md shadow-xs border-b border-stone-200/60 dark:border-white/10'
-          : 'bg-transparent'
-          }`}
+        className={`fixed top-0 left-0 right-0 z-50 w-full transition-colors ${
+          isScrolled
+            ? 'bg-[#FAF8F5]/95 dark:bg-[#07070A]/95 backdrop-blur-md shadow-xs border-b border-stone-200/80 dark:border-zinc-800'
+            : 'bg-transparent'
+        }`}
       >
-        <div className="w-full max-w-[1640px] mx-auto px-4 sm:px-8 lg:px-12 h-16 flex items-center justify-between">
-          {/* Brand Wordmark: Pure Text, High Contrast */}
-          <div
-            onClick={() => navigate('/landing')}
-            className="cursor-pointer group"
+        <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="min-h-[44px] inline-flex items-center text-2xl font-bold tracking-tight text-slate-950 dark:text-white cursor-pointer"
           >
-            <span className="text-2xl font-bold tracking-tight text-slate-950 dark:text-white group-hover:text-[#EE6B50] transition-colors">
-              AssignX
-            </span>
-          </div>
+            Assign<span className="text-[#EE6B50]">X</span>
+          </button>
 
-          {/* Center Navigation Links: Highly Visible Slate-900 Text */}
-          <nav className="hidden md:flex items-center gap-8 text-[15px] font-medium text-slate-900 dark:text-slate-100 dark:text-slate-200">
-            <a href="#overview" className="text-slate-950 dark:text-white font-semibold hover:text-[#EE6B50] transition-colors">
-              Home
+          <nav aria-label="Marketing navigation" className="hidden md:flex items-center gap-6 text-sm font-medium">
+            <a
+              href="/how-it-works"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/how-it-works');
+              }}
+              className="min-h-[44px] inline-flex items-center text-slate-700 dark:text-zinc-200 hover:text-[#D95236] dark:hover:text-white transition-colors"
+            >
+              How it works
             </a>
-            <a href="#capabilities" className="text-slate-800 dark:text-slate-200 hover:text-[#EE6B50] dark:hover:text-white transition-colors flex items-center gap-1">
-              <span>Features</span>
-              <span className="text-[10px] text-slate-500">▾</span>
+            <a
+              href="/services"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/services');
+              }}
+              className="min-h-[44px] inline-flex items-center text-slate-700 dark:text-zinc-200 hover:text-[#D95236] dark:hover:text-white transition-colors"
+            >
+              Services
             </a>
-            <a href="#work-categories" className="text-slate-800 dark:text-slate-200 hover:text-[#EE6B50] dark:hover:text-white transition-colors">
-              Categories
-            </a>
-            <a href="#integrations" className="text-slate-800 dark:text-slate-200 hover:text-[#EE6B50] dark:hover:text-white transition-colors">
-              Workflow
-            </a>
-            <a href="#insights" className="text-slate-800 dark:text-slate-200 hover:text-[#EE6B50] dark:hover:text-white transition-colors">
-              Blog
-            </a>
-            <a href="#testimonials" className="text-slate-800 dark:text-slate-200 hover:text-[#EE6B50] dark:hover:text-white transition-colors">
-              Testimonials
+            <a
+              href="/contact"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate('/contact');
+              }}
+              className="min-h-[44px] inline-flex items-center text-slate-700 dark:text-zinc-200 hover:text-[#D95236] dark:hover:text-white transition-colors"
+            >
+              Contact
             </a>
           </nav>
 
-          {/* Right Actions (Desktop): Theme Toggle + Login + Pill CTA */}
-          <div className="hidden md:flex items-center gap-4 sm:gap-5">
+          <div className="hidden md:flex items-center gap-3">
             <button
+              type="button"
               onClick={toggleTheme}
               aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-              title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="w-9 h-9 rounded-full flex items-center justify-center bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/90 dark:hover:bg-slate-700 text-slate-700 dark:text-amber-300 border border-slate-200/80 dark:border-slate-700/80 shadow-2xs transition-all cursor-pointer"
+              className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-amber-300 cursor-pointer"
             >
-              {isDark ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-slate-700" />}
+              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-            <button
-              onClick={() => navigate('/login')}
-              className="text-[15px] font-semibold text-slate-900 dark:text-white hover:text-[#EE6B50] transition-colors cursor-pointer"
-            >
-              Login
-            </button>
-            <button
-              onClick={() => setShowQuickCreate(true)}
-              className="bg-gradient-to-b from-[#FA795C] to-[#D95236] hover:brightness-105 active:scale-98 text-white text-sm font-semibold px-6 py-2.5 rounded-full shadow-xs hover:shadow transition-all cursor-pointer"
-            >
-              + Create Work
-            </button>
+
+            {isLoggedIn ? (
+              <button
+                type="button"
+                onClick={() => navigate('/dashboard')}
+                className="min-h-[44px] px-5 py-2 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+              >
+                <span>Go to dashboard</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => navigate('/login')}
+                  className="min-h-[44px] px-4 py-2 text-sm font-semibold text-slate-800 dark:text-zinc-200 hover:text-[#D95236] cursor-pointer"
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/create')}
+                  className="min-h-[44px] px-5 py-2 rounded-full bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-sm font-semibold hover:brightness-105 cursor-pointer shadow-xs"
+                >
+                  Start a task
+                </button>
+              </>
+            )}
           </div>
 
-          {/* Right Actions (Mobile & Tablet): Quick + Create + Hamburger Menu */}
           <div className="flex md:hidden items-center gap-2">
             <button
-              onClick={() => setShowQuickCreate(true)}
-              className="bg-gradient-to-b from-[#FA795C] to-[#D95236] hover:brightness-105 active:scale-95 text-white text-xs font-semibold px-3.5 py-1.5 rounded-full shadow-2xs transition-all cursor-pointer"
+              type="button"
+              onClick={() => navigate(isLoggedIn ? '/dashboard' : '/create')}
+              className="min-h-[44px] px-4 py-2 rounded-full bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-xs font-semibold cursor-pointer"
             >
-              + Create
+              {isLoggedIn ? 'Dashboard' : 'Start task'}
             </button>
             <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="w-9 h-9 rounded-xl flex items-center justify-center bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/90 dark:hover:bg-slate-700 text-slate-800 dark:text-white border border-slate-200/80 dark:border-white/10 shadow-2xs transition-all cursor-pointer"
+              type="button"
+              onClick={() => setMobileMenuOpen((o) => !o)}
               aria-label="Toggle navigation menu"
+              className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-800 dark:text-white cursor-pointer"
             >
               {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
             </button>
           </div>
         </div>
 
-        {/* ── Mobile Slide-down Navigation Drawer ── */}
         {mobileMenuOpen && (
-          <div className="md:hidden border-b border-stone-200/80 dark:border-white/10 bg-[#FAF8F5]/98 dark:bg-[#0D0D0E]/98 backdrop-blur-2xl px-5 py-5 shadow-2xl animate-fade-in flex flex-col gap-4">
-            <nav className="flex flex-col gap-2.5 text-[15px] font-semibold text-slate-800 dark:text-slate-200">
-              <a
-                href="#overview"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#EE6B50] transition-colors"
-              >
-                Home
-              </a>
-              <a
-                href="#capabilities"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#EE6B50] transition-colors"
-              >
-                Features & Oversight
-              </a>
-              <a
-                href="#work-categories"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#EE6B50] transition-colors"
-              >
-                Work Categories & Demo
-              </a>
-              <a
-                href="#integrations"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#EE6B50] transition-colors"
-              >
-                Delivery Network
-              </a>
-              <a
-                href="#insights"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#EE6B50] transition-colors"
-              >
-                Blog & Insights
-              </a>
-              <a
-                href="#testimonials"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#EE6B50] transition-colors"
-              >
-                Client Reviews
-              </a>
-            </nav>
-
-            <div className="pt-3 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-3">
+          <div className="md:hidden border-b border-stone-200 dark:border-zinc-800 bg-[#FAF8F5] dark:bg-[#0D0D12] px-4 py-4 flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                navigate('/how-it-works');
+              }}
+              className="min-h-[44px] text-left px-3 py-2 rounded-xl text-sm font-semibold text-slate-800 dark:text-zinc-200"
+            >
+              How it works
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                navigate('/services');
+              }}
+              className="min-h-[44px] text-left px-3 py-2 rounded-xl text-sm font-semibold text-slate-800 dark:text-zinc-200"
+            >
+              Services
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                navigate('/contact');
+              }}
+              className="min-h-[44px] text-left px-3 py-2 rounded-xl text-sm font-semibold text-slate-800 dark:text-zinc-200"
+            >
+              Contact
+            </button>
+            <div className="pt-2 border-t border-slate-200 dark:border-zinc-800 flex items-center justify-between gap-3">
               <button
+                type="button"
                 onClick={toggleTheme}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-zinc-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                className="min-h-[44px] px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs font-semibold flex items-center gap-2"
               >
-                {isDark ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-slate-700" />}
-                <span>{isDark ? 'Light Mode' : 'Dark Mode'}</span>
+                {isDark ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4" />}
+                <span>{isDark ? 'Light mode' : 'Dark mode'}</span>
               </button>
-
               <button
+                type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
-                  navigate('/login');
+                  navigate(isLoggedIn ? '/dashboard' : '/login');
                 }}
-                className="text-xs font-semibold text-slate-900 dark:text-white hover:text-[#EE6B50] px-4 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 cursor-pointer shadow-2xs"
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-zinc-700 text-xs font-semibold"
               >
-                Login to Dashboard
+                {isLoggedIn ? 'Go to dashboard' : 'Sign in'}
               </button>
             </div>
           </div>
         )}
       </header>
 
-      {/* Spacer to guarantee seamless layout flow under the fixed navbar */}
       <div className="h-16 w-full shrink-0" aria-hidden="true" />
 
-      {/* ─────────────────────────────────────────────────────────────
-          2. Fiverr / Upwork-Inspired Hero Section with Interactive Search & Live Video
-             * Split 2-column layout (Search + Category suggestions + Video Showcase)
-             * Coordinator & fixed quote trust badges
-             * Trusted company logo cloud & popular service cards
-          ───────────────────────────────────────────────────────────── */}
-      <ScrollBlurSection id="overview" maxScale={1.03} maxBlur={6} minOpacity={0.4}>
-        <FiverrHeroSection onOpenDemo={() => setShowDemoModal(true)} />
+      {/* 2. Hero with inline submission */}
+      <ScrollBlurSection id="overview" maxScale={1.02} maxBlur={4} minOpacity={0.6}>
+        <FiverrHeroSection />
       </ScrollBlurSection>
 
-
-
-      {/* ─────────────────────────────────────────────────────────────
-          2. Category Work Showcase (Interactive Tabs & Doer Dashboard Mockup)
-         ───────────────────────────────────────────────────────────── */}
-      <ScrollBlurSection id="work-categories" className="!overflow-visible" maxScale={1.04} maxBlur={6} minOpacity={0.4}>
-        <WorkCategoriesShowcase />
-      </ScrollBlurSection>
-
-      {/* ─────────────────────────────────────────────────────────────
-          2b. Inside the AssignX Workspace (Interactive Platform Preview)
-             * Lime Green Badge: Workspace Preview
-             * Heading & Subtitle
-             * 4 Interactive Fanned-Out Perspective Cards
-          ───────────────────────────────────────────────────────────── */}
-      <ScrollBlurSection id="workspace-preview" className="!overflow-visible" maxScale={1.04} maxBlur={6} minOpacity={0.4}>
-        <section className="py-6 sm:py-10 lg:py-12 bg-transparent w-full text-center border-t border-slate-200/50 dark:border-white/10">
-          <div className="w-full max-w-[1400px] mx-auto px-4 sm:px-10 lg:px-12">
-            {/* Lime Green Pill Badge */}
-            <div className="inline-flex items-center px-4 py-1 rounded-full text-xs sm:text-sm font-semibold bg-[#D4F870] text-slate-950 font-semibold mb-3.5 shadow-2xs">
-              Your Client Dashboard
-            </div>
-
-            <h2 className="text-2.5xl sm:text-4xl md:text-5xl font-medium text-slate-950 dark:text-white tracking-tight leading-[1.15]">
-              See Every Update. Do Zero Managing.
+      {/* 3. How it works (4 steps, PRD 7.2) */}
+      <section id="how-it-works" className="py-10 sm:py-14 w-full border-t border-slate-200/60 dark:border-zinc-800/80">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto">
+            <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-semibold bg-[#D4F870] text-slate-950">
+              How it works
+            </span>
+            <h2 className="mt-3 text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white tracking-tight">
+              Four steps from task to finished files
             </h2>
-            <p className="mt-2.5 text-xs sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
-              Check where your project stands, chat with your Coordinator, and get your finished files. All from one simple dashboard. No spreadsheets, no status meetings.
-            </p>
-
-            {/* ─────────────────────────────────────────────────────────
-              Interactive Aceternity Fanned Cards (Interface Crafts)
-              Click any card to focus, preview deliverables & expand details
-              ───────────────────────────────────────────────────────── */}
-            <div className="mt-4 sm:mt-8 relative w-full max-w-[1300px] mx-auto pt-2 pb-4 overflow-visible">
-              <Cards />
-            </div>
-          </div>
-        </section>
-      </ScrollBlurSection>
-
-      {/* ─────────────────────────────────────────────────────────────
-          3. Section: "Enhanced Work Methodologies" (3-Card Section)
-              * Lime Badge: Why Choose Us
-              * Harmonized font-normal Heading & font-medium Card Titles
-          ───────────────────────────────────────────────────────────── */}
-      <ScrollBlurSection id="capabilities" maxScale={1.04} maxBlur={6} minOpacity={0.4}>
-        <section className="py-6 sm:py-10 lg:py-12 bg-transparent w-full text-center">
-          <div className="w-full max-w-[1300px] mx-auto px-4 sm:px-10 lg:px-12">
-            {/* Lime Green Pill Badge */}
-            <div className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-semibold bg-[#D4F870] text-slate-950 font-semibold mb-3 shadow-2xs">
-              How It Works
-            </div>
-
-            <h2 className="text-2.5xl sm:text-4xl md:text-5xl font-medium text-slate-950 dark:text-white tracking-tight leading-[1.15]">
-              Three Steps from Idea to Delivered Product
-            </h2>
-            <p className="mt-2.5 text-xs sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
-              On other platforms, you hire freelancers and hope for the best. On AssignX, your Coordinator sends one fixed quote, manages the experts, and checks the quality before work reaches you.
-            </p>
-
-            {/* 3 Value Cards Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-8 sm:mt-10 text-left">
-              {/* Card 1: Sunset Coral Accent */}
-              <div className="bg-white dark:bg-[#0D0D0E] rounded-2xl p-6 sm:p-7 border border-[#FED7CF] dark:border-[#5E2A20] shadow-xs hover:shadow-md transition-all">
-                <div className="w-12 h-12 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white flex items-center justify-center mb-5 shadow-xs">
-                  <Zap className="w-6 h-6 text-white" />
-                </div>
-                <h3 className="text-lg font-medium text-slate-950 dark:text-white tracking-tight mb-2">
-                  1. Describe What You Need
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed font-normal">
-                  No technical terms required. Write what you want to build in plain English and pick a category. Our short guided form does the rest.
-                </p>
-              </div>
-
-              {/* Card 2: Cyan Accent */}
-              <div className="bg-white dark:bg-[#0D0D0E] rounded-2xl p-6 sm:p-7 border border-[#D9F4FD] dark:border-[#1E4158] shadow-xs hover:shadow-md transition-all">
-                <div className="w-12 h-12 rounded-xl bg-[#38BDF8] text-white flex items-center justify-center mb-5 shadow-xs">
-                  <ShieldCheck className="w-6 h-6 text-white" />
-                </div>
-                <h3 className="text-lg font-medium text-slate-950 dark:text-white tracking-tight mb-2">
-                  2. Approve One Fixed Quote
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-500 leading-relaxed font-normal">
-                  Your Coordinator reviews your request and sends one fixed price in rupees, with a delivery date. You approve the quote before you pay.
-                </p>
-              </div>
-
-              {/* Card 3: Amber / Yellow Accent */}
-              <div className="bg-white dark:bg-[#0D0D0E] rounded-2xl p-6 sm:p-7 border border-[#FEEFC4] dark:border-[#4D3F1E] shadow-xs hover:shadow-md transition-all">
-                <div className="w-12 h-12 rounded-xl bg-[#F5CD52] text-slate-950 flex items-center justify-center mb-5 shadow-xs">
-                  <Lock className="w-6 h-6 text-slate-950 dark:text-white" />
-                </div>
-                <h3 className="text-lg font-medium text-slate-950 dark:text-white tracking-tight mb-2">
-                  3. Your Coordinator Runs the Work
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-500 leading-relaxed font-normal">
-                  Experts do the work. Your Coordinator manages them, checks quality, and answers you in your project chat. Need changes? Ask in the chat.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-      </ScrollBlurSection>
-
-      {/* ─────────────────────────────────────────────────────────────
-          3b. Central Command Dashboard 3D Scroll Perspective Showcase
-          ───────────────────────────────────────────────────────────── */}
-      <ScrollBlurSection id="dashboard-preview" className="!overflow-visible" maxScale={1.03} maxBlur={5} minOpacity={0.5}>
-        <DashboardScrollShowcase />
-      </ScrollBlurSection>
-
-      {/* ─────────────────────────────────────────────────────────────
-          4. Section: "Adopt a More Intelligent Work Approach" (Bento Grid)
-             * Lime Badge: Features
-             * Harmonized font-normal Heading & Clean Card Typography
-          ───────────────────────────────────────────────────────────── */}
-      <ScrollBlurSection id="features" maxScale={1.04} maxBlur={6} minOpacity={0.4}>
-        <section className="py-6 sm:py-10 lg:py-12 bg-transparent w-full text-center">
-          <div className="w-full max-w-[1300px] mx-auto px-4 sm:px-10 lg:px-12">
-            {/* Lime Green Pill Badge */}
-            <div className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-semibold bg-[#D4F870] text-slate-950 font-semibold mb-3 shadow-2xs">
-              Platform Features
-            </div>
-
-            <h2 className="text-2.5xl sm:text-4xl md:text-5xl font-medium text-slate-950 dark:text-white tracking-tight leading-[1.15]">
-              Built So You Stay in Control Without Doing the Work
-            </h2>
-            <p className="mt-2.5 text-xs sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
-              Your role is simple: share your idea, review progress, and approve the final result. AssignX takes care of everything in between.
-            </p>
-
-            {/* Bento Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mt-8 sm:mt-10 text-left">
-              {/* Left Column (5 cols): Tall Workspace Photo Card */}
-              <div className="lg:col-span-5 relative rounded-3xl overflow-hidden min-h-[360px] sm:min-h-[480px] lg:min-h-[580px] shadow-sm group">
-                <img
-                  src="https://images.unsplash.com/photo-1522071820081-009f0129c71c?w=900&auto=format&fit=crop&q=80"
-                  alt="Team working together"
-                  className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent flex flex-col justify-end p-6 sm:p-8">
-                  <div className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-[#D4F870] text-slate-950 font-semibold w-fit mb-3">
-                    Direct Chat
-                  </div>
-                  <h3 className="text-xl sm:text-2xl font-medium text-white leading-tight">
-                    Always Know What's <br />Happening With Your Project
-                  </h3>
-                  <p className="text-xs text-slate-200 mt-2 leading-relaxed font-normal">
-                    Chat with your Coordinator anytime. Get quick updates, share feedback, and ask for revisions in the same chat.
-                  </p>
-                </div>
-              </div>
-
-              {/* Right Column (7 cols): Split Top & Bottom */}
-              <div className="lg:col-span-7 flex flex-col gap-6">
-                {/* Top Sub-Card: Coordinator Team Management */}
-                <div className="bg-[#FDECE7] dark:bg-[#24130F] rounded-3xl p-6 sm:p-8 border border-[#FCD3C9] dark:border-[#4D2319] flex flex-col md:flex-row items-center justify-between gap-6">
-                  <div className="w-full md:w-5/12">
-                    <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white mb-3">
-                      Zero Hassle For You
-                    </span>
-                    <h3 className="text-xl sm:text-2xl font-medium text-slate-950 dark:text-white leading-snug">
-                      We Pick the Team & Handle All the Daily Work
-                    </h3>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-2 leading-relaxed">
-                      No hiring headaches, no daily follow-ups, no tech confusion. Your Coordinator takes care of everything.
-                    </p>
-                  </div>
-
-                  {/* Floating Coordinator Preview */}
-                  <div className="w-full md:w-7/12 bg-white rounded-2xl p-4 shadow-sm border border-slate-100">
-                    <div className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-150 text-[11px] text-slate-500 mb-3">
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Your Coordinator</span>
-                    </div>
-
-                    <div className="p-2.5 rounded-xl bg-[#FEF3F0] border border-[#FCD3C9] dark:bg-[#2A1713] dark:border-[#4E271D] mb-3 flex items-center justify-between">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-full border bg-white dark:bg-[#3A1F18] text-[#EE6B50] flex items-center justify-center shrink-0">
-                          <ShieldCheck className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <p className="text-xs font-bold text-slate-900 dark:text-slate-100">Coordinator</p>
-                          <p className="text-[10px] text-slate-500">Manages your experts</p>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
-                        Active
-                      </span>
-                    </div>
-
-                    <div className="space-y-1.5 text-[11px] text-slate-600">
-                      <div className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-white/10">
-                        <span>Design & Page Screens</span>
-                        <span className="font-semibold text-emerald-600">Quality Checked</span>
-                      </div>
-                      <div className="flex items-center justify-between py-1 border-b border-slate-100 dark:border-white/10">
-                        <span>Building the Features</span>
-                        <span className="font-semibold text-[#EE6B50]">In Progress</span>
-                      </div>
-                      <div className="flex items-center justify-between py-1">
-                        <span>Final Delivery</span>
-                        <span className="font-semibold text-slate-500">Scheduled</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Bottom Sub-Row: 2 Cards (White Task Card + Cyan Overview Card) */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 flex-1">
-                  {/* Card 1: Project Status Card */}
-                  <div className="bg-white dark:bg-[#0D0D0E] rounded-3xl p-6 border border-slate-200/80 dark:border-white/10 shadow-xs flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="flex items-center gap-1.5 bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full text-[10px] font-semibold">
-                          <span>Ready for Review</span>
-                        </div>
-                        <span className="text-slate-400 text-sm">⋮</span>
-                      </div>
-
-                      <h4 className="text-sm font-medium text-slate-950 dark:text-white leading-snug">
-                        Restaurant Website & Online Booking
-                      </h4>
-
-                      <div className="mt-4">
-                        <div className="flex justify-between text-[11px] text-slate-500 font-normal mb-1">
-                          <span>Stage 3 of 5: In progress</span>
-                          <span className="font-semibold text-slate-900 dark:text-slate-100">3/5</span>
-                        </div>
-                        <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                          <div className="h-full bg-emerald-500 rounded-full w-[60%]" />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-                      <div className="flex items-center gap-1">
-                        <span className="text-[11px] text-slate-600 font-medium">Coordinator assigned</span>
-                      </div>
-                      <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                        <span className="flex items-center gap-1">
-                          <FileText className="w-3 h-3 text-slate-400" /> 8 Files
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Card 2: Soft Cyan Overview Card */}
-                  <div className="bg-[#E2F7FD] dark:bg-[#081B26] rounded-3xl p-6 border border-[#CEEFF8] dark:border-[#13425A] flex flex-col justify-center items-start">
-                    <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-[#38BDF8] text-white mb-3">
-                      Easy Revisions
-                    </span>
-                    <h3 className="text-xl font-normal text-slate-950 dark:text-white leading-snug">
-                      Ask for Changes in the Chat
-                    </h3>
-                    <p className="text-xs text-slate-600 mt-2 leading-relaxed">
-                      Look at what's ready, tell your Coordinator what to change, and get it revised.
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-      </ScrollBlurSection>
-
-      {/* ─────────────────────────────────────────────────────────────
-          5. Section: "Integrate with Your Favorite Tools" (Network Hub)
-             * Lime Badge: Sync With Others
-             * Bold Heading & Symmetrical Connected Mind-Map Network
-          ───────────────────────────────────────────────────────────── */}
-      <ScrollBlurSection id="integrations" maxScale={1.04} maxBlur={6} minOpacity={0.4}>
-        <section className="py-6 sm:py-10 lg:py-14 bg-transparent w-full text-center overflow-hidden">
-          <div className="w-full max-w-[1640px] 2xl:max-w-[1720px] mx-auto px-3 sm:px-6 lg:px-8">
-            {/* Lime Green Pill Badge */}
-            <div className="inline-flex items-center px-4 py-1 rounded-full text-xs sm:text-sm font-semibold bg-[#D4F870] text-slate-950 font-semibold mb-3.5 shadow-2xs">
-              The AssignX Workflow
-            </div>
-
-            <h2 className="text-3xl sm:text-4xl md:text-5xl font-medium text-slate-950 dark:text-white tracking-tight leading-[1.15]">
-              From Your Idea to a Finished Product
-            </h2>
-            <p className="mt-2.5 text-sm sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
-              You submit a request. Your Coordinator sends one fixed quote. You pay, experts do the work, and your Coordinator checks it before it reaches you.
-            </p>
-
-            {/* Full-Width Organic Root Integration Network */}
-            <IntegrationHub />
-          </div>
-        </section>
-      </ScrollBlurSection>
-
-      {/* ─────────────────────────────────────────────────────────────
-          7. Section: "Get Smarter with Our Recent Posts" (Blog Grid)
-             * Lime Badge: Our Blog
-             * Editorial Blog Titles & Dynamic Grid
-          ───────────────────────────────────────────────────────────── */}
-      <ScrollBlurSection id="insights" maxScale={1.04} maxBlur={6} minOpacity={0.4}>
-        <section className="py-6 sm:py-10 lg:py-12 bg-transparent w-full text-center">
-          <div className="w-full max-w-[1300px] mx-auto px-4 sm:px-10 lg:px-12">
-            {/* Lime Green Pill Badge */}
-            <div className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-semibold bg-[#D4F870] text-slate-950 font-semibold mb-3 shadow-2xs">
-              From Our Blog
-            </div>
-
-            <h2 className="text-2.5xl sm:text-4xl md:text-5xl font-medium text-slate-950 dark:text-white tracking-tight leading-[1.15]">
-              Simple Guides to Bring Your Ideas to Life
-            </h2>
-            <p className="mt-2.5 text-xs sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl mx-auto leading-relaxed font-normal">
-              Learn how to get your app or website built stress-free, from writing a clear request to reviewing completed work step by step.
-            </p>
-
-            {/* 5-Card Blog Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mt-8 sm:mt-10 text-left">
-              {/* Blog Post 1 */}
-              <div className="rounded-3xl overflow-hidden relative min-h-[240px] sm:min-h-[260px] shadow-xs group">
-                <img
-                  src="https://images.unsplash.com/photo-1522071820081-009f0129c71c?w=600&auto=format&fit=crop&q=80"
-                  alt="Post 1"
-                  className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex flex-col justify-end p-5 sm:p-6">
-                  <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#D4F870] text-slate-950 font-semibold w-fit mb-2">
-                    Hiring Advice
-                  </span>
-                  <h4 className="text-sm font-medium text-white leading-snug">
-                    Why Hiring Freelancers on Your Own is Hard, and the Better Way
-                  </h4>
-                </div>
-              </div>
-
-              {/* Blog Post 2 (Center Tall Post spanning rows) */}
-              <div className="rounded-3xl overflow-hidden relative min-h-[240px] sm:min-h-[260px] lg:row-span-2 lg:min-h-[544px] shadow-xs group">
-                <img
-                  src="https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?w=600&auto=format&fit=crop&q=80"
-                  alt="Post 2"
-                  className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex flex-col justify-end p-6 sm:p-8">
-                  <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#D4F870] text-slate-950 font-semibold w-fit mb-2">
-                    How It Works
-                  </span>
-                  <h4 className="text-base sm:text-lg font-medium text-white leading-snug">
-                    How AssignX Turns Your Idea into a Live, Working Product
-                  </h4>
-                </div>
-              </div>
-
-              {/* Blog Post 3 */}
-              <div className="rounded-3xl overflow-hidden relative min-h-[240px] sm:min-h-[260px] shadow-xs group">
-                <img
-                  src="https://images.unsplash.com/photo-1600880292203-757bb62b4baf?w=600&auto=format&fit=crop&q=80"
-                  alt="Post 3"
-                  className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex flex-col justify-end p-5 sm:p-6">
-                  <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#D4F870] text-slate-950 font-semibold w-fit mb-2">
-                    Clear Pricing
-                  </span>
-                  <h4 className="text-sm font-medium text-white leading-snug">
-                    How One Fixed Quote Keeps Your Costs Clear
-                  </h4>
-                </div>
-              </div>
-
-              {/* Blog Post 4 */}
-              <div className="rounded-3xl overflow-hidden relative min-h-[240px] sm:min-h-[260px] shadow-xs group">
-                <img
-                  src="https://images.unsplash.com/photo-1531403009284-440f080d1e12?w=600&auto=format&fit=crop&q=80"
-                  alt="Post 4"
-                  className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent flex flex-col justify-end p-5 sm:p-6">
-                  <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#D4F870] text-slate-950 font-semibold w-fit mb-2">
-                    Real Story
-                  </span>
-                  <h4 className="text-sm font-medium text-white leading-snug">
-                    How to Build and Launch Software Without Any Technical Skills
-                  </h4>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* ─────────────────────────────────────────────────────────────
-            8. Testimonials Section (Dual-Row Marquee)
-           ───────────────────────────────────────────────────────────── */}
-        <section id="testimonials" className="py-6 sm:py-8 bg-transparent w-full overflow-hidden">
-          {/* Left-Aligned Compact Header */}
-          <div className="w-full max-w-[1400px] mx-auto px-4 sm:px-10 lg:px-12 mb-4 sm:mb-5 text-left">
-            <h2 className="text-2.5xl sm:text-4xl lg:text-[40px] font-medium text-slate-950 dark:text-white tracking-tight leading-[1.15]">
-              What Our Clients <br />Are Saying
-            </h2>
-            <p className="mt-1.5 text-xs sm:text-sm text-slate-600 max-w-lg leading-relaxed font-normal">
-              Founders and product leaders who handed off the management and got their projects delivered on time.
+            <p className="mt-2.5 text-sm sm:text-base text-slate-600 dark:text-zinc-300">
+              No browsing profiles or comparing proposals. Your Coordinator manages every step.
             </p>
           </div>
 
-          {/* Dual Staggered Horizontal Marquee Rows with Edge Gradient Fades */}
-          <div className="relative w-full overflow-hidden">
-            {/* Edge Gradient Masks */}
-            <div className="pointer-events-none absolute inset-y-0 left-0 w-6 sm:w-20 lg:w-28 bg-gradient-to-r from-[#FAF8F5] via-[#FAF8F5]/80 to-transparent dark:from-black dark:via-black/80 dark:to-transparent z-10" />
-            <div className="pointer-events-none absolute inset-y-0 right-0 w-6 sm:w-20 lg:w-28 bg-gradient-to-l from-[#FAF8F5] via-[#FAF8F5]/80 to-transparent dark:from-black dark:via-black/80 dark:to-transparent z-10" />
-
-            {/* Row 1 */}
-            <div className="flex mb-2.5 sm:mb-3.5 overflow-hidden">
-              <div className="animate-marquee-left flex gap-2.5 sm:gap-4 shrink-0 py-0.5">
-                {[...row1Testimonials, ...row1Testimonials].map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="w-[210px] sm:w-[290px] md:w-[340px] shrink-0 p-3.5 sm:p-5 bg-[#F8F9FA] dark:bg-[#0D0D0E] rounded-xl sm:rounded-2xl border border-slate-200/60 dark:border-white/10 flex flex-col justify-between text-left hover:border-slate-300 dark:hover:border-slate-700 hover:bg-[#F5F6F8] dark:hover:bg-[#141416] transition-all cursor-default"
-                  >
-                    <p className="text-slate-800 dark:text-slate-200 text-[11px] sm:text-xs md:text-[12.5px] leading-relaxed font-normal mb-2.5 sm:mb-4">
-                      &ldquo;{item.quote}&rdquo;
-                    </p>
-
-                    <div className="flex items-center justify-between pt-2 sm:pt-3 border-t border-slate-200/50 dark:border-white/10 mt-auto">
-                      <div className="flex items-center gap-1.5 sm:gap-2">
-                        <img
-                          className="w-5.5 h-5.5 sm:w-7 sm:h-7 rounded-full object-cover shrink-0"
-                          src={item.avatar}
-                          alt={item.author}
-                        />
-                        <div>
-                          <h4 className="text-[11px] sm:text-xs font-medium text-slate-900 dark:text-white leading-tight">
-                            {item.author}
-                          </h4>
-                          <p className="text-[9px] sm:text-[10px] text-slate-400 font-normal">
-                            {item.role}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1 text-[10.5px] sm:text-xs font-semibold text-slate-900 dark:text-slate-200 opacity-90">
-                        {item.companyIcon && <span className="text-[10px] sm:text-[11px]">{item.companyIcon}</span>}
-                        <span>{item.companyName}</span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Row 2 (Staggered Movement) */}
-            <div className="flex overflow-hidden">
-              <div className="animate-marquee-right flex gap-2.5 sm:gap-4 shrink-0 py-0.5">
-                {[...row2Testimonials, ...row2Testimonials].map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="w-[210px] sm:w-[290px] md:w-[340px] shrink-0 p-3.5 sm:p-5 bg-[#F8F9FA] dark:bg-[#0D0D0E] rounded-xl sm:rounded-2xl border border-slate-200/60 dark:border-white/10 flex flex-col justify-between text-left hover:border-slate-300 dark:hover:border-slate-700 hover:bg-[#F5F6F8] dark:hover:bg-[#161E31] transition-all cursor-default"
-                  >
-                    <p className="text-slate-800 dark:text-slate-200 text-[11px] sm:text-xs md:text-[12.5px] leading-relaxed font-normal mb-2.5 sm:mb-4">
-                      &ldquo;{item.quote}&rdquo;
-                    </p>
-
-                    <div className="flex items-center justify-between pt-2 sm:pt-3 border-t border-slate-200/50 dark:border-white/10 mt-auto">
-                      <div className="flex items-center gap-1.5 sm:gap-2">
-                        <img
-                          className="w-5.5 h-5.5 sm:w-7 sm:h-7 rounded-full object-cover shrink-0"
-                          src={item.avatar}
-                          alt={item.author}
-                        />
-                        <div>
-                          <h4 className="text-[11px] sm:text-xs font-medium text-slate-900 dark:text-white leading-tight">
-                            {item.author}
-                          </h4>
-                          <p className="text-[9px] sm:text-[10px] text-slate-400 font-normal">
-                            {item.role}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1 text-[10.5px] sm:text-xs font-semibold text-slate-900 dark:text-slate-200 opacity-90">
-                        {item.companyIcon && <span className="text-[10px] sm:text-[11px]">{item.companyIcon}</span>}
-                        <span>{item.companyName}</span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-      </ScrollBlurSection>
-
-      {/* ─────────────────────────────────────────────────────────────
-          9. Modern Editorial Footer (1:1 Match with Reference Design: Priora style)
-             * Layout:
-                - Left Column: Vibrant Soft Aurora Gradient Card
-                  (AssignX mark, Value Prop, "Follow us", 3 Rounded White Social Buttons: IG, LinkedIn, X)
-                - Middle Columns: PRODUCT & COMPANY Links with subtle top border for Copyright
-                - Right Column: Vertical divider border, Y Combinator W25 Badge,
-                  "Design Clarity, Straight To Your Inbox" headline,
-                  Newsletter Email Input + Metallic Dark "Stay In The Loop" Button + Microcopy
-                - Bottom: Huge faint typographic brand watermark "AssignX" partially cropped
-          ───────────────────────────────────────────────────────────── */}
-      <footer className="w-full bg-transparent border-t border-slate-200/60 dark:border-white/10 pt-12 sm:pt-16 pb-0 relative overflow-hidden text-slate-900 dark:text-slate-100 dark:text-slate-100">
-        <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 relative z-10">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch pb-4 sm:pb-6">
-
-            {/* ── Left Column: Gradient Aurora Card (4 cols) ───────── */}
-            <div className="lg:col-span-4 flex">
+          <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              {
+                step: '01',
+                title: 'Describe your task',
+                copy: 'Answer a few category questions and attach reference files before creating an account.',
+              },
+              {
+                step: '02',
+                title: 'Receive one fixed quote',
+                copy: 'A Coordinator reviews your brief and sends one upfront price with a committed delivery time.',
+              },
+              {
+                step: '03',
+                title: 'Pay and track progress',
+                copy: 'Pay in full before work starts. Watch live updates and message your Coordinator anytime.',
+              },
+              {
+                step: '04',
+                title: 'Approve and download',
+                copy: 'Review your supervisor-checked deliverable, request up to three free revisions, and approve.',
+              },
+            ].map((item) => (
               <div
-                className="w-full rounded-[28px] p-7 sm:p-8 flex flex-col justify-between shadow-sm border border-white/40 relative overflow-hidden flex-1 min-h-[380px]"
-                style={{
-                  background: 'linear-gradient(165deg, #E6A222 0%, #D48E28 20%, #687BB8 52%, #4964B0 82%, #38539E 100%)'
-                }}
+                key={item.step}
+                className="p-5 rounded-2xl bg-white dark:bg-[#111116] border border-slate-200 dark:border-zinc-800 shadow-2xs"
               >
-                <div className="relative z-10">
-                  {/* Brand Logo & Wordmark */}
-                  <div className="flex items-center gap-2.5">
-                    <div className="grid grid-cols-2 gap-1 w-5 h-5">
-                      <div className="w-2 h-2 rounded-[2px] bg-white shadow-xs" />
-                      <div className="w-2 h-2 rounded-[2px] bg-white shadow-xs" />
-                      <div className="w-2 h-2 rounded-[2px] bg-white shadow-xs" />
-                      <div className="w-2 h-2 rounded-[2px] bg-white shadow-xs" />
-                    </div>
-                    <span className="text-xl font-semibold tracking-tight text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.35)]">
-                      AssignX
-                    </span>
-                  </div>
-                </div>
-
-                {/* Middle Value Proposition Copy */}
-                <div className="relative z-10 my-8">
-                  <p className="text-white text-base sm:text-lg font-medium leading-snug drop-shadow-[0_1px_3px_rgba(0,0,0,0.45)] max-w-[270px]">
-                    Describe your project. We build it. You approve it.
-                  </p>
-                </div>
-
-                {/* Bottom Row: Follow us + 3 Squircle Social Buttons */}
-                <div className="relative z-10 flex items-center justify-between pt-2">
-                  <span className="text-white font-medium text-xs drop-shadow-[0_1px_2px_rgba(0,0,0,0.4)]">
-                    Follow us
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {/* Instagram */}
-                    <a
-                      href="https://instagram.com"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="w-8 h-8 rounded-xl bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 flex items-center justify-center shadow-md hover:bg-slate-50 dark:hover:bg-slate-700 hover:scale-105 transition-all cursor-pointer"
-                      aria-label="Instagram"
-                    >
-                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <rect x="2" y="2" width="20" height="20" rx="5" ry="5" />
-                        <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-                        <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" />
-                      </svg>
-                    </a>
-                    {/* LinkedIn */}
-                    <a
-                      href="https://linkedin.com"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="w-8 h-8 rounded-xl bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 flex items-center justify-center shadow-md hover:bg-slate-50 dark:hover:bg-slate-700 hover:scale-105 transition-all cursor-pointer"
-                      aria-label="LinkedIn"
-                    >
-                      <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
-                        <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.46 8.76a1.6 1.6 0 1 0-.03-3.2 1.6 1.6 0 0 0 .03 3.2m1.37 9.74v-8.37H5.09v8.37h2.74z" />
-                      </svg>
-                    </a>
-                    {/* X (Twitter) */}
-                    <a
-                      href="https://x.com"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="w-8 h-8 rounded-xl bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 flex items-center justify-center shadow-md hover:bg-slate-50 dark:hover:bg-slate-700 hover:scale-105 transition-all cursor-pointer"
-                      aria-label="X"
-                    >
-                      <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
-                        <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                      </svg>
-                    </a>
-                  </div>
-                </div>
+                <span className="text-xs font-bold font-mono text-[#D95236] dark:text-[#FA795C]">{item.step}</span>
+                <h3 className="mt-2 text-base font-bold text-slate-950 dark:text-white">{item.title}</h3>
+                <p className="mt-1.5 text-xs sm:text-sm text-slate-600 dark:text-zinc-400 leading-relaxed">
+                  {item.copy}
+                </p>
               </div>
-            </div>
-
-            {/* ── Right Bordered Container: Product & Company Links + Newsletter (8 cols) ─── */}
-            <div className="lg:col-span-8 flex">
-              <div className="w-full bg-white dark:bg-[#0D0D0E] rounded-[28px] border border-slate-200/80 dark:border-white/10 shadow-2xs overflow-hidden flex flex-col justify-between">
-                <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-150 h-full">
-
-                  {/* Middle Column: Links & Copyright */}
-                  <div className="p-7 sm:p-9 flex flex-col justify-between">
-                    <div className="grid grid-cols-2 gap-6 sm:gap-8">
-                      {/* Column 1: PRODUCT */}
-                      <div>
-                        <h4 className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase mb-4">
-                          PRODUCT
-                        </h4>
-                        <ul className="space-y-3 text-xs sm:text-sm font-normal text-slate-700 dark:text-slate-300">
-                          <li>
-                            <button onClick={() => setShowDemoModal(true)} className="hover:text-slate-950 dark:hover:text-white dark:text-white transition-colors text-left cursor-pointer">
-                              How it works
-                            </button>
-                          </li>
-                          <li>
-                            <a href="#capabilities" className="hover:text-slate-950 dark:hover:text-white dark:text-white transition-colors">
-                              Features
-                            </a>
-                          </li>
-                          <li>
-                            <a href="#work-categories" className="hover:text-slate-950 dark:hover:text-white dark:text-white transition-colors">
-                              Categories
-                            </a>
-                          </li>
-                          <li>
-                            <a href="#testimonials" className="hover:text-slate-950 dark:hover:text-white dark:text-white transition-colors">
-                              Testimonials
-                            </a>
-                          </li>
-                          <li>
-                            <button onClick={() => handleAuthAndNavigate('/dashboard')} className="hover:text-slate-950 dark:hover:text-white dark:text-white transition-colors text-left cursor-pointer">
-                              Client Panel
-                            </button>
-                          </li>
-                        </ul>
-                      </div>
-
-                      {/* Column 2: COMPANY */}
-                      <div>
-                        <h4 className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase mb-4">
-                          COMPANY
-                        </h4>
-                        <ul className="space-y-3 text-xs sm:text-sm font-normal text-slate-700 dark:text-slate-300">
-                          <li>
-                            <button onClick={() => handleAuthAndNavigate('/create')} className="hover:text-slate-950 dark:hover:text-white dark:text-white transition-colors text-left cursor-pointer">
-                              Create Work
-                            </button>
-                          </li>
-                          <li>
-                            <a href="#insights" className="hover:text-slate-950 dark:hover:text-white dark:text-white transition-colors">
-                              Blog
-                            </a>
-                          </li>
-                          <li>
-                            <button onClick={() => setShowDemoModal(true)} className="hover:text-slate-950 dark:hover:text-white dark:text-white transition-colors text-left cursor-pointer">
-                              About AssignX
-                            </button>
-                          </li>
-                          <li>
-                            <button onClick={() => handleAuthAndNavigate('/dashboard')} className="hover:text-slate-950 dark:hover:text-white dark:text-white transition-colors text-left cursor-pointer">
-                              Privacy policy
-                            </button>
-                          </li>
-                          <li>
-                            <button onClick={() => handleAuthAndNavigate('/dashboard')} className="hover:text-slate-950 dark:hover:text-white dark:text-white transition-colors text-left cursor-pointer">
-                              Terms of service
-                            </button>
-                          </li>
-                        </ul>
-                      </div>
-                    </div>
-
-                    {/* Bottom horizontal hairline & Copyright */}
-                    <div className="pt-6 mt-8 sm:mt-12 border-t border-slate-150 dark:border-white/10">
-                      <p className="text-xs text-slate-500 dark:text-slate-400 font-normal">
-                        © 2026 AssignX. All rights reserved.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Right Column: Newsletter & Tagline */}
-                  <div className="p-7 sm:p-9 flex flex-col justify-between">
-                    <div>
-                      {/* AssignX Badge */}
-                      <div className="inline-flex items-center gap-2 mb-6">
-                        <div className="w-5 h-5 bg-[#FF6600] rounded-xs flex items-center justify-center text-white font-bold text-xs leading-none">
-                          A
-                        </div>
-                        <span className="text-xs font-semibold text-slate-800 dark:text-white">
-                          AssignX Managed Delivery
-                        </span>
-                      </div>
-
-                      {/* Newsletter Heading */}
-                      <h3 className="text-xl sm:text-2xl font-medium text-slate-950 dark:text-white tracking-tight leading-snug mb-5 max-w-xs">
-                        Tips on Building Better Products, In Your Inbox
-                      </h3>
-
-                      {/* Newsletter Form */}
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          if (newsletterEmail) {
-                            setNewsletterSubscribed(true);
-                            setTimeout(() => setNewsletterSubscribed(false), 4000);
-                          }
-                        }}
-                        className="space-y-2.5 max-w-sm"
-                      >
-                        <input
-                          type="email"
-                          required
-                          value={newsletterEmail}
-                          onChange={(e) => setNewsletterEmail(e.target.value)}
-                          placeholder="your @email.com"
-                          className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs sm:text-sm text-slate-900 dark:text-slate-100 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-hidden focus:border-slate-400 shadow-2xs transition-all"
-                        />
-                        <button
-                          type="submit"
-                          className="w-full py-3 px-5 rounded-xl text-white text-xs sm:text-sm font-medium bg-gradient-to-b from-[#3B3A49] via-[#2A2938] to-[#1C1B26] hover:from-[#474558] hover:to-[#22212E] border-t border-white/20 shadow-md transition-all cursor-pointer flex items-center justify-center"
-                        >
-                          {newsletterSubscribed ? '✓ You’re In The Loop!' : 'Stay In The Loop'}
-                        </button>
-                      </form>
-                    </div>
-
-                    {/* Bottom Microcopy */}
-                    <div className="pt-4 sm:pt-6">
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed font-normal max-w-xs">
-                        No spam. Just useful content on building software without the management headache.
-                      </p>
-                    </div>
-                  </div>
-
-                </div>
-              </div>
-            </div>
-
+            ))}
           </div>
         </div>
+      </section>
 
-        {/* ─────────────────────────────────────────────────────────
-            Giant Brand Variable Font Weight Hover Across the Bottom
-            * Interactive variable typography morphing weight on hover with previous watermark gradient
-            ───────────────────────────────────────────────────────── */}
-        <div className="w-full flex items-center justify-center overflow-hidden select-none mt-2 sm:mt-4 -mb-2 sm:-mb-3 py-2 cursor-pointer group">
-          <VariableFontHoverByLetter
-            label="AssignX"
-            fromWeight={200}
-            toWeight={650}
-            staggerDuration={45}
-            staggerFrom="center"
-            fontSize="clamp(3.5rem, 19vw, 17rem)"
-            innerClassName="bg-gradient-to-b from-slate-900/35 via-slate-800/20 to-slate-900/5 dark:from-slate-100/25 dark:via-slate-200/10 dark:to-transparent bg-clip-text text-transparent"
-            className="tracking-tight leading-[0.85]"
-          />
+      {/* 4. Categories */}
+      <WorkCategoriesShowcase />
+
+      {/* Interactive Workspace Preview */}
+      <section className="py-10 sm:py-14 w-full border-t border-slate-200/60 dark:border-zinc-800/80 text-center">
+        <div className="max-w-[1300px] mx-auto px-4 sm:px-6 lg:px-8">
+          <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-semibold bg-[#D4F870] text-slate-950">
+            Your client workspace
+          </span>
+          <h2 className="mt-3 text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white tracking-tight">
+            See every update without managing anyone
+          </h2>
+          <p className="mt-2.5 text-sm sm:text-base text-slate-600 dark:text-zinc-300 max-w-2xl mx-auto">
+            Track live progress, review your fixed quote, and receive quality-checked deliverables in one place.
+          </p>
+          <div className="mt-6 relative w-full max-w-[1300px] mx-auto pt-2 pb-4 overflow-visible">
+            <Cards />
+          </div>
         </div>
-      </footer>
+      </section>
 
-      {/* ─────────────────────────────────────────────────────────────
-          Video Walkthrough / Consultation Modal
-          ───────────────────────────────────────────────────────────── */}
-      {/* ─────────────────────────────────────────────────────────────
-          Enhanced Interactive Video Walkthrough Modal
-          ───────────────────────────────────────────────────────────── */}
-      {showDemoModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75 backdrop-blur-md animate-fade-in">
-          <div className="bg-white dark:bg-[#0E0E12] rounded-3xl max-w-2xl w-full p-5 sm:p-7 shadow-2xl border border-slate-200 dark:border-white/10 relative max-h-[92vh] overflow-y-auto">
-            <button
-              onClick={() => setShowDemoModal(false)}
-              className="absolute top-4 right-4 sm:top-5 sm:right-5 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 transition-colors cursor-pointer z-10"
-              aria-label="Close modal"
-            >
-              <X className="w-4 h-4" />
-            </button>
+      {/* 5. Why not freelancers (PRD 7.4) */}
+      <section className="py-12 sm:py-16 w-full border-t border-slate-200/60 dark:border-zinc-800/80">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-3xl">
+            <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-semibold bg-[#D4F870] text-slate-950">
+              Why not freelancers
+            </span>
+            <h2 className="mt-3 text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white tracking-tight">
+              Hiring freelancers is hard. With us you do not have to.
+            </h2>
 
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#D4F870] text-slate-950 mb-2.5">
-              See How It Works
-            </div>
+            <ul className="mt-5 flex flex-wrap gap-2.5" aria-label="What you skip">
+              {FREELANCER_PAIN_POINTS.map((pain) => (
+                <li
+                  key={pain}
+                  className="px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs sm:text-sm text-slate-500 dark:text-zinc-400 line-through"
+                >
+                  {pain}
+                </li>
+              ))}
+            </ul>
 
-            <h3 className="text-xl sm:text-2xl font-bold text-slate-950 dark:text-white tracking-tight">
-              How AssignX Delivers Your Project
-            </h3>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
-              From your first request to the finished product: see how your Coordinator sends one fixed quote, manages the experts, and checks the quality.
+            <p className="mt-5 text-base sm:text-lg font-semibold text-slate-900 dark:text-white">
+              With AssignX you skip all of it, because one Coordinator handles everything.
             </p>
+          </div>
 
-            {/* Video Player Container */}
-            <div className="mt-4 rounded-2xl bg-black aspect-video w-full relative overflow-hidden border border-slate-800 shadow-xl">
-              <video
-                src="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
-                poster="https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=1200&auto=format&fit=crop&q=80"
-                controls
-                autoPlay
-                playsInline
-                className="w-full h-full object-cover"
-              />
-            </div>
-
-            {/* 3 Interactive Walkthrough Steps */}
-            <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left">
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200/80 dark:border-white/10">
-                <span className="text-[10px] font-bold text-[#EE6B50] uppercase tracking-wider block">Step 01</span>
-                <p className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">Tell Us What You Need</p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                  A simple form helps you describe your project and pick a category.
-                </p>
-              </div>
-
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200/80 dark:border-white/10">
-                <span className="text-[10px] font-bold text-emerald-500 uppercase tracking-wider block">Step 02</span>
-                <p className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">Approve One Fixed Quote</p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                  Your Coordinator sends one price in rupees, with a delivery date.
-                </p>
-              </div>
-
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-white/5 border border-slate-200/80 dark:border-white/10">
-                <span className="text-[10px] font-bold text-indigo-500 uppercase tracking-wider block">Step 03</span>
-                <p className="text-xs font-bold text-slate-900 dark:text-white mt-0.5">Your Coordinator Runs It</p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                  Experts do the work. Your Coordinator checks quality for you.
-                </p>
-              </div>
-            </div>
-
-            {/* Footer Modal CTA */}
-            <div className="mt-5 flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-slate-150 dark:border-white/10">
-              <span className="text-xs text-slate-500 dark:text-slate-400 text-center sm:text-left">
-                Start your project with zero management hassle.
-              </span>
-              <button
-                onClick={() => {
-                  setShowDemoModal(false);
-                  setShowQuickCreate(true);
-                }}
-                className="w-full sm:w-auto bg-gradient-to-b from-[#FA795C] to-[#D95236] hover:brightness-105 active:scale-98 text-white font-semibold px-6 py-2.5 rounded-full text-xs shadow-md shadow-[#EE6B50]/30 transition-all cursor-pointer"
+          <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {SIX_BENEFITS.map((b) => (
+              <div
+                key={b.title}
+                className="p-5 rounded-2xl bg-white dark:bg-[#111116] border border-slate-200 dark:border-zinc-800 shadow-2xs"
               >
-                + Create Work Request
+                <h3 className="text-base font-bold text-slate-950 dark:text-white">{b.title}</h3>
+                <p className="mt-1.5 text-sm text-slate-600 dark:text-zinc-400 leading-relaxed">{b.copy}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 6. Human plus AI (PRD 7.5) */}
+      <section className="py-12 sm:py-16 w-full border-t border-slate-200/60 dark:border-zinc-800/80">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto">
+            <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-semibold bg-[#D4F870] text-slate-950">
+              Human plus AI
+            </span>
+            <h2 className="mt-3 text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white tracking-tight">
+              Why not just use AI?
+            </h2>
+          </div>
+
+          <div className="mt-8 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#111116] overflow-hidden shadow-xs">
+            <div className="grid grid-cols-2 bg-slate-50 dark:bg-zinc-900 border-b border-slate-200 dark:border-zinc-800 text-xs sm:text-sm font-bold">
+              <div className="p-4 text-slate-600 dark:text-zinc-400">Just AI</div>
+              <div className="p-4 text-[#D95236] dark:text-[#FA795C] border-l border-slate-200 dark:border-zinc-800">
+                AssignX
+              </div>
+            </div>
+            {HUMAN_PLUS_AI_ROWS.map((row) => (
+              <div
+                key={row.justAi}
+                className="grid grid-cols-2 border-b last:border-b-0 border-slate-200 dark:border-zinc-800 text-xs sm:text-sm"
+              >
+                <div className="p-4 text-slate-600 dark:text-zinc-400">{row.justAi}</div>
+                <div className="p-4 font-semibold text-slate-900 dark:text-white border-l border-slate-200 dark:border-zinc-800 flex items-center gap-2">
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span>{row.assignx}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 7. Trust section (PRD 7.6) */}
+      <section className="py-12 sm:py-16 w-full border-t border-slate-200/60 dark:border-zinc-800/80">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto">
+            <span className="inline-flex items-center px-3.5 py-1 rounded-full text-xs font-semibold bg-[#D4F870] text-slate-950">
+              Built for trust
+            </span>
+            <h2 className="mt-3 text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white tracking-tight">
+              Quality checks before you approve
+            </h2>
+          </div>
+
+          <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {TRUST_CARDS.map((card) => {
+              const Icon = card.icon;
+              return (
+                <div
+                  key={card.title}
+                  className="p-5 rounded-2xl bg-white dark:bg-[#111116] border border-slate-200 dark:border-zinc-800 shadow-2xs"
+                >
+                  <span className="w-10 h-10 rounded-xl bg-orange-50 dark:bg-orange-950/50 text-[#D95236] dark:text-[#FA795C] inline-flex items-center justify-center">
+                    <Icon className="w-5 h-5" />
+                  </span>
+                  <h3 className="mt-3 text-base font-bold text-slate-950 dark:text-white">{card.title}</h3>
+                  <p className="mt-1.5 text-sm text-slate-600 dark:text-zinc-400 leading-relaxed">{card.copy}</p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 8. Final CTA (PRD 7.2) */}
+      <section className="py-12 sm:py-16 w-full border-t border-slate-200/60 dark:border-zinc-800/80">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6">
+          <div className="rounded-3xl bg-slate-950 text-white p-8 sm:p-12 text-center border border-slate-800 shadow-xl">
+            <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
+              Ready to assign your next task?
+            </h2>
+            <p className="mt-3 text-sm sm:text-base text-slate-300 max-w-xl mx-auto">
+              Start describing what you need in plain words. No account needed until you are ready to receive your fixed quote.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('/create')}
+                className="min-h-[44px] px-6 py-3 rounded-full bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-sm font-semibold inline-flex items-center gap-2 hover:brightness-105 cursor-pointer"
+              >
+                <span>Start a task</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/services')}
+                className="min-h-[44px] px-6 py-3 rounded-full border border-white/25 text-white text-sm font-semibold hover:bg-white/10 cursor-pointer"
+              >
+                Browse services
               </button>
             </div>
           </div>
         </div>
-      )}
+      </section>
 
-      {/* ── Quick Create Work Modal (Landing Page: first-time visitor flow) ── */}
-      <QuickCreateModal isOpen={showQuickCreate} onClose={() => setShowQuickCreate(false)} />
+      {/* 9. Footer */}
+      <PublicFooter />
     </div>
   );
 };

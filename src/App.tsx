@@ -1,115 +1,178 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
+import { MotionConfig } from 'framer-motion';
 import { NavigationProvider, useNavigation } from './context/NavigationContext';
 import { AppProvider, useApp } from './context/AppContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { AppLayout } from './components/layout/AppLayout';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { CookieNotice } from './components/common/CookieNotice';
+import { ConfigErrorScreen } from './components/common/ConfigErrorScreen';
+import { Loading } from './components/common/LoadStates';
+import { env } from './lib/env';
 
-// Pages
+// Public pages
 import { LandingPage } from './pages/LandingPage';
-import { LoginPage } from './pages/LoginPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { MyWorkPage } from './pages/MyWorkPage';
-import { CreateWorkFlow } from './pages/create-work/CreateWorkFlow';
-import { RequestSubmittedPage } from './pages/RequestSubmittedPage';
-import { ProjectDetailPage } from './pages/project-detail/ProjectDetailPage';
-import { CentralMessagesPage } from './pages/CentralMessagesPage';
-import { CentralPaymentsPage } from './pages/CentralPaymentsPage';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { ProfileSettingsPage } from './pages/ProfileSettingsPage';
-import { SupportDisputesPage } from './pages/SupportDisputesPage';
-import { CalendarPage } from './pages/CalendarPage';
+import { NotFoundPage } from './pages/NotFoundPage';
+
+const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const CreateWorkFlow = lazy(() => import('./pages/create-work/CreateWorkFlow').then((m) => ({ default: m.CreateWorkFlow })));
+const HowItWorksPage = lazy(() => import('./pages/HowItWorksPage').then((m) => ({ default: m.HowItWorksPage })));
+const ServicesPage = lazy(() => import('./pages/ServicesPage').then((m) => ({ default: m.ServicesPage })));
+const ContactPage = lazy(() => import('./pages/ContactPage').then((m) => ({ default: m.ContactPage })));
+const PrivacyPolicyPage = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPolicyPage })));
+const TermsOfServicePage = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.TermsOfServicePage })));
+const RefundPolicyPage = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.RefundPolicyPage })));
+
+// Authenticated app pages
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const MyWorkPage = lazy(() => import('./pages/MyWorkPage').then((m) => ({ default: m.MyWorkPage })));
+const RequestSubmittedPage = lazy(() => import('./pages/RequestSubmittedPage').then((m) => ({ default: m.RequestSubmittedPage })));
+const ProjectDetailPage = lazy(() => import('./pages/project-detail/ProjectDetailPage').then((m) => ({ default: m.ProjectDetailPage })));
+const CreditsPage = lazy(() => import('./pages/CreditsPage').then((m) => ({ default: m.CreditsPage })));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
+const ProfileSettingsPage = lazy(() => import('./pages/ProfileSettingsPage').then((m) => ({ default: m.ProfileSettingsPage })));
+const SupportDisputesPage = lazy(() => import('./pages/SupportDisputesPage').then((m) => ({ default: m.SupportDisputesPage })));
+
+const withPageSuspense = (node: React.ReactNode) => (
+  <Suspense
+    fallback={
+      <div className="min-h-[40vh] max-w-4xl mx-auto px-6 py-12">
+        <Loading label="Loading..." />
+      </div>
+    }
+  >
+    {node}
+  </Suspense>
+);
 
 const PROTECTED_PATHS = new Set([
-  '/dashboard', '/work', '/calendar', '/create', '/submitted', '/messages',
-  '/payments', '/notifications', '/settings', '/support',
+  '/dashboard',
+  '/work',
+  '/submitted',
+  '/credits',
+  '/notifications',
+  '/settings',
+  '/support',
 ]);
 
 const AppRouter: React.FC = () => {
-  const { currentRoute } = useNavigation();
+  const { currentRoute, navigate } = useNavigation();
   const { authStatus, isLoggedIn } = useApp();
+
+  // Redirect unauthenticated access on protected routes to /login?next=... preserving intended destination (PRD 18.7)
+  React.useEffect(() => {
+    if (authStatus === 'signed_out' && PROTECTED_PATHS.has(currentRoute.path)) {
+      const intended = window.location.pathname + window.location.search;
+      navigate(`/login?next=${encodeURIComponent(intended)}`);
+    }
+  }, [authStatus, currentRoute.path, navigate]);
+
+  // Public routes render immediately without waiting on session checks
+  switch (currentRoute.path) {
+    case '/':
+    case '/landing':
+      return <LandingPage />;
+    case '/login':
+    case '/auth':
+      return withPageSuspense(<LoginPage />);
+    case '/how-it-works':
+      return withPageSuspense(<HowItWorksPage />);
+    case '/services':
+      return withPageSuspense(<ServicesPage />);
+    case '/contact':
+      return withPageSuspense(<ContactPage />);
+    case '/privacy-policy':
+      return withPageSuspense(<PrivacyPolicyPage />);
+    case '/terms-of-service':
+      return withPageSuspense(<TermsOfServicePage />);
+    case '/refund-policy':
+      return withPageSuspense(<RefundPolicyPage />);
+    case '/404':
+      return <NotFoundPage />;
+    case '/create':
+    case '/work/new': {
+      const flow = withPageSuspense(<CreateWorkFlow key={currentRoute.query.draft ?? 'new'} />);
+      if (isLoggedIn) {
+        return (
+          <AppLayout>
+            <ErrorBoundary resetKey={currentRoute.path}>{flow}</ErrorBoundary>
+          </AppLayout>
+        );
+      }
+      return <ErrorBoundary resetKey={currentRoute.path}>{flow}</ErrorBoundary>;
+    }
+    default:
+      break;
+  }
+
+  if (!PROTECTED_PATHS.has(currentRoute.path)) {
+    return <NotFoundPage />;
+  }
 
   if (authStatus === 'checking') {
     return (
-      <div className="min-h-screen flex items-center justify-center text-sm text-slate-500 dark:text-zinc-400" role="status">
-        Loading your account...
+      <div className="min-h-screen max-w-4xl mx-auto px-6 py-16">
+        <Loading label="Loading your account..." />
       </div>
     );
   }
 
-  if (currentRoute.path === '/login' || currentRoute.path === '/auth') {
-    return <LoginPage />;
-  }
-
-  if (currentRoute.path === '/landing' || currentRoute.path === '/') {
-    return <LandingPage />;
-  }
-
-  // Signed out on an app page: sign in, then come back here.
   if (!isLoggedIn) {
-    return PROTECTED_PATHS.has(currentRoute.path) ? <LoginPage /> : <LandingPage />;
+    return withPageSuspense(<LoginPage />);
   }
 
   const renderCurrentPage = () => {
     switch (currentRoute.path) {
       case '/dashboard':
         return <DashboardPage />;
-
       case '/work':
         if (currentRoute.params.projectId) {
           return <ProjectDetailPage />;
         }
         return <MyWorkPage />;
-
-      case '/calendar':
-        return <CalendarPage />;
-
-      case '/create':
-      case '/work/new':
-        // A new key per draft (or none) so switching between them starts a fresh form.
-        return <CreateWorkFlow key={currentRoute.query.draft ?? 'new'} />;
-
       case '/submitted':
         return <RequestSubmittedPage />;
-
-      case '/messages':
-        return <CentralMessagesPage />;
-
-      case '/payments':
-        return <CentralPaymentsPage />;
-
+      case '/credits':
+        return <CreditsPage />;
       case '/notifications':
         return <NotificationsPage />;
-
       case '/settings':
         return <ProfileSettingsPage />;
-
       case '/support':
         return <SupportDisputesPage />;
-
       default:
-        return <DashboardPage />;
+        return <NotFoundPage />;
     }
   };
 
   return (
     <AppLayout>
-      <ErrorBoundary resetKey={currentRoute.path}>{renderCurrentPage()}</ErrorBoundary>
+      <ErrorBoundary resetKey={currentRoute.path}>{withPageSuspense(renderCurrentPage())}</ErrorBoundary>
     </AppLayout>
   );
 };
 
 export default function App() {
+  if (env.configError) {
+    return (
+      <ThemeProvider>
+        <ConfigErrorScreen message={env.configError} />
+      </ThemeProvider>
+    );
+  }
+
   return (
-    <ThemeProvider>
-      <NavigationProvider>
-        <AppProvider>
-          <ErrorBoundary>
-            <AppRouter />
-          </ErrorBoundary>
-        </AppProvider>
-      </NavigationProvider>
-    </ThemeProvider>
+    <MotionConfig reducedMotion="user">
+      <ThemeProvider>
+        <NavigationProvider>
+          <AppProvider>
+            <ErrorBoundary>
+              <AppRouter />
+              <CookieNotice />
+            </ErrorBoundary>
+          </AppProvider>
+        </NavigationProvider>
+      </ThemeProvider>
+    </MotionConfig>
   );
 }
-

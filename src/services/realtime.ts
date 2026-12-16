@@ -43,11 +43,11 @@ function emitJoin(projectId: string, attempt = 0) {
 
 function getSocket(): Socket | null {
   if (socket) return socket;
-  if (!tokenStore.access) return null;
 
   socket = io(`${API_ORIGIN}/chat`, {
-    // Read the token on every (re)connect so a refreshed token is used.
-    auth: (cb) => cb({ token: tokenStore.access ?? '' }),
+    withCredentials: true,
+    // Read the in-memory token on every (re)connect until HTTP-only cookies (AUTH-003) carry it.
+    auth: (cb) => cb(tokenStore.access ? { token: tokenStore.access } : {}),
     transports: ['websocket', 'polling'],
     reconnectionDelayMax: 10_000,
   });

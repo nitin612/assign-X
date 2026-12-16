@@ -1,140 +1,103 @@
-/* Approve a delivery. There is no approval API yet (BACKEND-GAPS 3.6), so the approval is posted to
-   the project chat and the Coordinator marks the request complete. */
-import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Loader2, X } from 'lucide-react';
+/* Approve delivery confirmation sheet (PRD 9.4: irreversible, completes project, releases payout). */
+import React, { useState } from 'react';
+import { CheckCircle2, Loader2 } from 'lucide-react';
 import type { Project } from '../../types';
-import { chatService, errorMessage, formatMoney, newClientMessageId } from '../../services';
+import { ApiError, errorMessage, workService } from '../../services';
+import { Dialog } from '../common/Dialog';
+import { track } from '../../lib/analytics';
 
 interface ApproveDeliveryModalProps {
   project: Project;
   isOpen: boolean;
   onClose: () => void;
-  onSent?: () => void;
+  onApproved?: (updated: Project) => void;
 }
 
-export const ApproveDeliveryModal: React.FC<ApproveDeliveryModalProps> = ({ project, isOpen, onClose, onSent }) => {
+export const ApproveDeliveryModal: React.FC<ApproveDeliveryModalProps> = ({
+  project,
+  isOpen,
+  onClose,
+  onApproved,
+}) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const attemptId = useRef(newClientMessageId());
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose();
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [isOpen, busy, onClose]);
-
-  if (!isOpen) return null;
+  const [notConnected, setNotConnected] = useState(false);
 
   const handleConfirm = async () => {
+    if (busy) return;
     setBusy(true);
     setError(null);
+    setNotConnected(false);
+
     try {
-      await chatService.sendMessage(
-        project.id,
-        'I approve the delivery. The work meets my expectations, please mark this request complete.',
-        attemptId.current,
-      );
-      attemptId.current = newClientMessageId();
-      onSent?.();
+      const updated = await workService.approveDelivery(project.id);
+      const hoursSinceDelivery = project.deliveredAt
+        ? Math.max(0, Math.round((Date.now() - new Date(project.deliveredAt).getTime()) / 3600_000))
+        : 0;
+      track('delivery_approved', {
+        hours_since_delivery: hoursSinceDelivery,
+        revision_count: project.revisionCount,
+      });
+      onApproved?.(updated);
       onClose();
     } catch (err) {
-      setError(errorMessage(err, 'Could not send your approval. Please try again.'));
+      if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
+        setNotConnected(true);
+      } else {
+        setError(errorMessage(err, 'Could not approve delivery right now. Please try again.'));
+      }
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
-      <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="ad-title" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h3 className="modal-title" id="ad-title">
-            Approve Delivery
-          </h3>
-          <button className="modal-close-btn" onClick={onClose} disabled={busy} aria-label="Close">
-            <X size={18} />
-          </button>
+    <Dialog open={isOpen} onClose={() => !busy && onClose()} labelledBy="ad-title" variant="sheet" maxWidthClass="max-w-md">
+      <div className="space-y-4">
+        <div className="w-11 h-11 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+          <CheckCircle2 className="w-6 h-6" />
         </div>
 
-        <div className="modal-body">
-          <div style={{ textAlign: 'center', margin: 'var(--space-2) 0 var(--space-4)' }}>
-            <div
-              style={{
-                width: '48px',
-                height: '48px',
-                borderRadius: '9999px',
-                backgroundColor: '#ECFDF5',
-                color: '#059669',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: '12px',
-              }}
-            >
-              <CheckCircle2 size={26} />
-            </div>
-            <h4 style={{ fontSize: '17px', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '4px' }}>Sign off on {project.title}</h4>
-            <p style={{ fontSize: '13px', color: 'var(--text-secondary)', maxWidth: '420px', margin: '0 auto' }}>
-              By approving, you confirm the work meets your expectations. Your Coordinator gets your approval in the project chat and closes the
-              request.
-            </p>
+        <div>
+          <h2 id="ad-title" className="text-lg font-bold text-slate-950 dark:text-white pr-8">
+            Approve delivery
+          </h2>
+          <p className="mt-1.5 text-sm text-slate-600 dark:text-zinc-300 leading-relaxed">
+            Approving completes the project and releases payment to your expert. Final deliverables will be unlocked immediately and this cannot be undone.
+          </p>
+        </div>
+
+        {notConnected && (
+          <div role="status" className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200">
+            Delivery approval is not available yet.
           </div>
+        )}
 
-          {project.quote && (
-            <div
-              style={{
-                backgroundColor: 'var(--bg-subtle)',
-                borderRadius: 'var(--radius-lg)',
-                padding: '14px',
-                border: '1px solid var(--border-default)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <div>
-                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Quoted Price:</span>
-                <div style={{ fontSize: '16px', fontWeight: 600, color: 'var(--text-primary)' }}>{formatMoney(project.quote.price.amountMinor)}</div>
-              </div>
-              <span
-                style={{
-                  fontSize: '11px',
-                  backgroundColor: '#DBEAFE',
-                  color: '#1E40AF',
-                  padding: '3px 8px',
-                  borderRadius: '4px',
-                  fontWeight: 500,
-                }}
-              >
-                Fixed price
-              </span>
-            </div>
-          )}
+        {error && (
+          <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+            {error}
+          </p>
+        )}
 
-          {error && (
-            <p role="alert" style={{ fontSize: '12px', color: '#B91C1C', marginTop: '10px' }}>
-              {error}
-            </p>
-          )}
-        </div>
-
-        <div className="modal-footer">
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
-            Cancel
+        <div className="pt-2 flex flex-wrap items-center justify-end gap-3">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+            className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-zinc-700 text-xs sm:text-sm font-semibold text-slate-700 dark:text-zinc-200 cursor-pointer"
+          >
+            Go back
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => void handleConfirm()} disabled={busy}>
-            {busy ? (
-              <>
-                <Loader2 size={14} className="animate-spin" />
-                <span>Sending...</span>
-              </>
-            ) : (
-              'Approve Delivery'
-            )}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleConfirm()}
+            className="min-h-[44px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+          >
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <span>Approve and complete</span>}
           </button>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 };

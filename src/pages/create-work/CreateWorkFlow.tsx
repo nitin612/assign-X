@@ -1,25 +1,9 @@
-/* Create Work Flow: guided job wizard.
-   POST /work/requests, drafts on /work/drafts. The budget step records what the client can pay;
-   the price itself is the one fixed quote AssignX sends. */
-import React, { useEffect, useRef, useState } from 'react';
-import { useApp } from '../../context/AppContext';
-import { useNavigation } from '../../context/NavigationContext';
-import type { ProjectAttachment, WorkCategory } from '../../types';
-import {
-  MAX_ATTACHMENT_BYTES,
-  categoryLabel,
-  errorMessage,
-  formatBytes,
-  formatDate,
-  toWorkCategory,
-  workService,
-  type AttachmentInput,
-  type CreateWorkRequestPayload,
-  type PromptTemplate,
-} from '../../services';
-import { CategoryIcon } from '../../components/common/CategoryIcon';
-import { savePendingRequest, takePendingRequest, type PendingRequest } from '../../lib/pendingRequest';
-import { ErrorBlock, Loading } from '../../components/common/LoadStates';
+/*
+ * AssignX PRD Section 8 Submission Flow:
+ * Public from Step 1 through Step 4 (Review). Account creation and OTP happen at Steps 5-6 (skipped if signed in).
+ * No client budget fields, no login wall upfront, dynamic per-category question sets from src/config/prdCategories.ts.
+ */
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -27,1124 +11,1493 @@ import {
   CheckCircle2,
   Loader2,
   Paperclip,
-  Plus,
-  Sparkles,
   UploadCloud,
   X,
 } from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import { useNavigation } from '../../context/NavigationContext';
+import { PublicHeader } from '../../components/common/PublicHeader';
+import { PublicFooter } from '../../components/common/PublicFooter';
+import { CategoryIcon } from '../../components/common/CategoryIcon';
+import { OtpInput } from '../../components/common/OtpInput';
+import { ClientAccountFields, CrossSurfaceNotice } from '../../components/auth/ClientAccountFields';
+import {
+  INITIAL_ACCOUNT_VALUES,
+  toE164,
+  validateAccountFields,
+  type AccountFormValues,
+} from '../../lib/accountValidation';
+import {
+  DEADLINE_QUICK_OPTIONS,
+  PRD_CATEGORIES,
+  URGENCY_TIERS,
+  getPrdCategory,
+  resolvePrdCategorySlug,
+  toApiCategory,
+  type CategoryQuestionField,
+  type DeadlineQuickOption,
+  type PrdCategorySlug,
+  type UrgencyTier,
+} from '../../config/prdCategories';
+import { ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, validateNewAttachments } from '../../lib/attachments';
+import {
+  clearAnonDraft,
+  createEmptyDraft,
+  loadAnonDraft,
+  saveAnonDraft,
+  type AnonymousDraftState,
+} from '../../lib/draftFlow';
 import { localToday } from '../../lib/dates';
-import { budgetError, budgetFields, budgetText, paiseToRupees, rupeesToPaise, type Budget } from '../../lib/budget';
+import { usePrefersReducedMotion } from '../../lib/motion';
+import { descriptionLengthBand, track } from '../../lib/analytics';
+import { authService, errorMessage, formatBytes, formatDate, workService, type AttachmentInput } from '../../services';
+import type { ProjectAttachment } from '../../types';
 
-type Timeline = 'asap' | 'deadline' | 'flexible';
+const RESEND_SECONDS = 60;
+const MAX_OTP_ATTEMPTS = 5;
+const CROSS_SURFACE_MSG =
+  'This email is already registered on our expert platform. Please use a different email, or contact support if you think this is a mistake.';
 
-interface FormState {
-  outcomeDescription: string;
-  category: WorkCategory;
-  title: string;
-  detailedDescription: string;
-  requiredFeatures: string[];
-  referenceLinks: string[];
-  preferredTech: string;
-  additionalNotes: string;
-  budget: Budget;
-  timelineType: Timeline;
-  deadlineDate: string;
+const URL_RE = /^https?:\/\/[^\s.]+\.\S+$/i;
+
+function toLocalDateInput(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-interface UploadedFile {
+function computeDeadlineIso(option: DeadlineQuickOption, customDate?: string): string | undefined {
+  const now = new Date();
+  if (option === 'none') return undefined;
+  if (option === '24h') {
+    return toLocalDateInput(new Date(now.getTime() + 24 * 3600 * 1000));
+  }
+  if (option === '2_3_days') {
+    return toLocalDateInput(new Date(now.getTime() + 3 * 24 * 3600 * 1000));
+  }
+  if (option === '1_week') {
+    return toLocalDateInput(new Date(now.getTime() + 7 * 24 * 3600 * 1000));
+  }
+  return customDate || undefined;
+}
+
+function timelineLabel(option: DeadlineQuickOption, customDate?: string): string {
+  if (option === 'custom' && customDate) return `By ${formatDate(customDate)}`;
+  return DEADLINE_QUICK_OPTIONS.find((o) => o.value === option)?.label ?? 'No fixed deadline';
+}
+
+function buildDetailedBrief(
+  categorySlug: PrdCategorySlug,
+  description: string,
+  answers: Record<string, string | string[]>,
+  additionalNotes: string,
+  urgency: UrgencyTier,
+  deadlineOption: DeadlineQuickOption,
+  customDate?: string,
+): string {
+  const cat = getPrdCategory(categorySlug);
+  const lines: string[] = [description.trim()];
+  if (cat.questions.length > 0) {
+    const qaLines: string[] = [];
+    for (const q of cat.questions) {
+      const val = answers[q.key];
+      const text = Array.isArray(val) ? val.join(', ') : (val ?? '').trim();
+      if (text) qaLines.push(`${q.label}: ${text}`);
+      const linkKey = `${q.key}__link`;
+      const linkVal = typeof answers[linkKey] === 'string' ? (answers[linkKey] as string).trim() : '';
+      if (linkVal) qaLines.push(`${q.label} (link): ${linkVal}`);
+    }
+    if (qaLines.length) {
+      lines.push('', 'Category details:', ...qaLines);
+    }
+  }
+  lines.push('', `Urgency: ${URGENCY_TIERS.find((u) => u.value === urgency)?.label ?? urgency}`);
+  lines.push(`Target timing: ${timelineLabel(deadlineOption, customDate)}`);
+  if (additionalNotes.trim()) {
+    lines.push('', `Additional notes: ${additionalNotes.trim()}`);
+  }
+  return lines.join('\n');
+}
+
+function deriveTitle(description: string, categorySlug: PrdCategorySlug): string {
+  const firstSentence = description.trim().split(/[\n.!?]/)[0]?.trim() ?? '';
+  if (firstSentence.length >= 4 && firstSentence.length <= 80) return firstSentence;
+  if (firstSentence.length > 80) return `${firstSentence.slice(0, 77).trim()}...`;
+  return `${getPrdCategory(categorySlug).label} task`;
+}
+
+interface LocalQueuedFile {
+  id: string;
+  file: File;
   attachment: ProjectAttachment;
-  /** Present for files uploaded in this session. Saved draft files have no input: they are already attached. */
-  input?: AttachmentInput;
+  uploadedInput?: AttachmentInput;
 }
 
-const STEPS = ['Outcome', 'Category', 'Details', 'Budget', 'Timeline', 'Review'];
-const STEP_BADGES = ['Objective Definition', 'Specialization', 'Specifications', 'Financial Allocation', 'Delivery Horizon', 'Summary & Handoff'];
-const STEP_BUDGET = 4;
-const STEP_TIMELINE = 5;
-const STEP_REVIEW = 6;
-
-const DEFAULT_BUDGET: Budget = { type: 'range', minMinor: rupeesToPaise(50_000), maxMinor: rupeesToPaise(90_000) };
-const BUDGET_PRESETS = [30_000, 60_000, 100_000, 180_000];
-
-/** "₹65k est." for a template card. */
-const shortRupees = (paise: number) => {
-  const r = paiseToRupees(paise);
-  return r >= 100_000 ? `₹${+(r / 100_000).toFixed(1)}L est.` : `₹${Math.round(r / 1000)}k est.`;
-};
-const MIN_OUTCOME = 20;
-const MAX_FILES = 10;
-
-/** Used by "Use Sample Prompt" only when the backend sends no templates. */
-const FALLBACK_SAMPLE =
-  'I need a modern, responsive website for my restaurant where customers can view our menu, reserve a table online, and see photos of our private events space.';
-
-const TIMELINE_OPTIONS: { id: Timeline; title: string; desc: string }[] = [
-  { id: 'asap', title: 'As soon as possible', desc: 'We plan for the fastest delivery we can manage.' },
-  { id: 'deadline', title: 'Specific Target Date', desc: 'Pick the date you need the work delivered by.' },
-  { id: 'flexible', title: 'Flexible Timeline', desc: 'No fixed date. Your Coordinator will suggest one in the quote.' },
-];
-
-/** Reads the pending brief without consuming it (safe if React calls the state initializer twice). */
-const peekPendingRequest = (): PendingRequest | null => {
-  const p = takePendingRequest();
-  if (p) savePendingRequest(p);
-  return p;
-};
-
-const today = localToday;
-
-/** Keeps a fixed amount as the top of a new range. */
-const pickRange = (b: Budget): Partial<Budget> =>
-  b.type === 'fixed' && b.fixedMinor ? { minMinor: Math.round(b.fixedMinor * 0.8), maxMinor: b.fixedMinor } : {};
-
-const clean = (list: string[]) => list.map((s) => s.trim()).filter(Boolean);
-
-const isUrl = (s: string) => /^https?:\/\/[^\s.]+\.\S+$/i.test(s);
-
-/* Shared original class strings */
-const badgeCls =
-  'text-xs font-semibold text-[#EE6B50] dark:text-orange-400 uppercase tracking-wider bg-orange-50 dark:bg-orange-950/60 px-2.5 py-1 rounded-full border border-orange-100 dark:border-orange-900';
-const fieldCls =
-  'w-full bg-stone-50 dark:bg-zinc-900/60 border border-stone-200 dark:border-zinc-800 rounded-xl px-4 py-2.5 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-[#EE6B50] focus:ring-2 focus:ring-orange-500/10';
-const labelCls = 'block text-xs font-semibold text-slate-900 dark:text-white mb-1.5';
-const backBtnCls =
-  'px-4 py-2.5 rounded-xl border border-stone-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 font-semibold text-sm hover:bg-stone-50 dark:hover:bg-zinc-800 disabled:opacity-50 transition-colors cursor-pointer';
-const nextBtnCls =
-  'flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] hover:brightness-105 active:scale-98 shadow-md text-white font-semibold text-sm shadow-xs transition-all cursor-pointer';
-const optionCardCls = (selected: boolean) =>
-  `flex items-start gap-4 p-5 bg-white dark:bg-[#121216] border rounded-2xl transition-all ${
-    selected ? 'border-[#EE6B50] ring-2 ring-orange-500/20 shadow-md' : 'border-stone-200/80 dark:border-zinc-800/80 hover:border-stone-300'
+const fieldCls = (hasError?: boolean) =>
+  `w-full min-h-[44px] bg-stone-50 dark:bg-zinc-900/60 border rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden focus:ring-2 transition-colors ${
+    hasError
+      ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-500/20'
+      : 'border-stone-300 dark:border-zinc-700 focus:border-[#EE6B50] focus:ring-[#EE6B50]/20'
   }`;
-const podCls = 'bg-white dark:bg-[#121216] border border-stone-200/90 dark:border-zinc-800/90 rounded-2xl p-4 shadow-xs';
 
 export const CreateWorkFlow: React.FC = () => {
-  const { categories, rememberProject, reloadDrafts } = useApp();
-  const { currentRoute, navigate } = useNavigation();
+  const { isLoggedIn, completeSignIn, rememberProject } = useApp();
+  const { currentRoute, routeState, navigate } = useNavigation();
+  const reducedMotion = usePrefersReducedMotion();
 
-  const draftId = typeof currentRoute.query.draft === 'string' ? currentRoute.query.draft : null;
-  const queryCategory = toWorkCategory(typeof currentRoute.query.category === 'string' ? currentRoute.query.category : null);
+  const preselectedSlug = resolvePrdCategorySlug(
+    (routeState?.category as string | undefined) ?? currentRoute.query.category,
+  );
+  const heroInitialPrompt = typeof routeState?.initialPrompt === 'string' ? routeState.initialPrompt : '';
+  const shouldResume = currentRoute.query.resume === '1';
 
-  // A brief started in the landing page quick form before sign-in: open it on the review step.
-  const [pending] = useState(() => (draftId ? null : peekPendingRequest()));
+  const [draft, setDraft] = useState<AnonymousDraftState>(() => {
+    const existing = loadAnonDraft();
+    if (heroInitialPrompt.trim()) {
+      return createEmptyDraft({
+        description: heroInitialPrompt.trim(),
+        category: preselectedSlug ?? undefined,
+        wasPreselected: Boolean(preselectedSlug),
+        currentStep: 1,
+      });
+    }
+    if (shouldResume && existing) {
+      return existing;
+    }
+    if (preselectedSlug) {
+      return createEmptyDraft({
+        category: preselectedSlug,
+        wasPreselected: true,
+        currentStep: 1,
+      });
+    }
+    return existing ?? createEmptyDraft();
+  });
 
-  const [step, setStep] = useState(pending ? STEPS.length : 1);
-  const totalSteps = STEPS.length;
-  const [form, setForm] = useState<FormState>(() => ({
-    outcomeDescription: pending?.outcomeDescription ?? '',
-    category: (pending && toWorkCategory(pending.category)) ?? queryCategory ?? 'WEBSITE_DEVELOPMENT',
-    title: '',
-    detailedDescription: '',
-    requiredFeatures: [''],
-    referenceLinks: [''],
-    preferredTech: '',
-    additionalNotes: '',
-    budget: pending?.budget ?? DEFAULT_BUDGET,
-    timelineType: pending?.timelineType ?? 'flexible',
-    deadlineDate: pending?.deadlineDate ?? '',
-  }));
-  const [files, setFiles] = useState<UploadedFile[]>([]);
-  const [templates, setTemplates] = useState<PromptTemplate[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [busy, setBusy] = useState<null | 'draft' | 'submit'>(null);
-  const [error, setError] = useState<string | null>(null);
-  /** Outcome of loading the draft named in ?draft=. Loading until it matches the current draft id. */
-  const [draftResult, setDraftResult] = useState<{ id: string; ok: boolean } | null>(null);
-  const [showOptionalFields, setShowOptionalFields] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [queuedFiles, setQueuedFiles] = useState<LocalQueuedFile[]>([]);
+  const [questionErrors, setQuestionErrors] = useState<Record<string, string>>({});
+  const [stepError, setStepError] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
-  const draftState: 'none' | 'loading' | 'ready' | 'error' = !draftId
-    ? 'none'
-    : draftResult?.id !== draftId
-      ? 'loading'
-      : draftResult.ok
-        ? 'ready'
-        : 'error';
+  // Step 5 & 6 (Account creation & OTP)
+  const [account, setAccount] = useState<AccountFormValues>(INITIAL_ACCOUNT_VALUES);
+  const [accountErrors, setAccountErrors] = useState<Partial<Record<keyof AccountFormValues, string>>>({});
+  const [crossSurfaceError, setCrossSurfaceError] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [resendIn, setResendIn] = useState(0);
+  const [failedOtpAttempts, setFailedOtpAttempts] = useState(0);
+  const [shakeKey, setShakeKey] = useState(0);
+  const [busy, setBusy] = useState(false);
 
-  const editingDraft = draftId !== null;
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const submitKeyRef = useRef<string | null>(null);
+  const startedAtRef = useRef<number | null>(null);
+  const submittedRef = useRef(false);
+  const latestDraftRef = useRef(draft);
+  const uploadedMapRef = useRef<Map<string, AttachmentInput>>(new Map());
 
-  // The brief was read once above; clear it from storage so it is not picked up again.
   useEffect(() => {
-    if (pending) takePendingRequest();
-  }, [pending]);
+    latestDraftRef.current = draft;
+  }, [draft]);
 
   useEffect(() => {
-    workService
-      .getTemplates()
-      .then(setTemplates)
-      .catch(() => setTemplates([]));
+    const start = Date.now();
+    startedAtRef.current = start;
+    return () => {
+      if (!submittedRef.current) {
+        const seconds = Math.max(1, Math.round((Date.now() - start) / 1000));
+        track('submission_abandoned', {
+          last_step: latestDraftRef.current.currentStep,
+          seconds_spent: seconds,
+          category: latestDraftRef.current.category,
+        });
+      }
+    };
   }, []);
 
+  // Persist local anonymous draft from step 1 onward
   useEffect(() => {
-    if (!draftId) return;
-    let cancelled = false;
-    workService
-      .getWorkRequest(draftId)
-      .then((p) => {
-        if (cancelled) return;
-        if (p.status !== 'DRAFT') {
-          rememberProject(p);
-          navigate(`/work/${encodeURIComponent(p.id)}`);
-          return;
-        }
-        setForm({
-          outcomeDescription: p.outcomeDescription,
-          category: p.category,
-          title: p.title,
-          detailedDescription: p.detailedDescription ?? '',
-          requiredFeatures: p.requiredFeatures.length ? p.requiredFeatures : [''],
-          referenceLinks: p.referenceLinks.length ? p.referenceLinks : [''],
-          preferredTech: p.preferredTech ?? '',
-          additionalNotes: p.additionalNotes ?? '',
-          budget: p.budget ?? DEFAULT_BUDGET,
-          timelineType: p.timelineType ?? 'flexible',
-          deadlineDate: p.deadlineDate ? p.deadlineDate.slice(0, 10) : '',
-        });
-        setFiles(p.attachments.map((attachment) => ({ attachment })));
-        setShowOptionalFields(
-          p.requiredFeatures.length > 0 ||
-            p.referenceLinks.length > 0 ||
-            !!p.preferredTech ||
-            !!p.additionalNotes ||
-            p.attachments.length > 0,
-        );
-        setDraftResult({ id: draftId, ok: true });
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(errorMessage(err, 'Could not open this draft.'));
-        setDraftResult({ id: draftId, ok: false });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [draftId, navigate, rememberProject]);
+    saveAnonDraft(draft);
+  }, [draft]);
 
-  const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const t = window.setTimeout(() => setResendIn((s) => s - 1), 1000);
+    return () => window.clearTimeout(t);
+  }, [resendIn]);
 
-  const go = (n: number) => {
-    setError(null);
-    setStep(n);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const activeCategory = getPrdCategory(draft.category ?? 'other');
+  const visibleStepLabels = useMemo(
+    () =>
+      isLoggedIn
+        ? ['Category', 'Questions', 'Timing', 'Review']
+        : ['Category', 'Questions', 'Timing', 'Review', 'Your details', 'Verify email'],
+    [isLoggedIn],
+  );
+
+  const updateDraft = (patch: Partial<AnonymousDraftState>) => {
+    setDraft((prev) => ({ ...prev, ...patch }));
   };
 
-  /** Returns an error for the given step, or null. */
-  const validate = (n: number): string | null => {
-    if (n === 1 && form.outcomeDescription.trim().length < MIN_OUTCOME)
-      return `Describe what you need in a sentence or two (at least ${MIN_OUTCOME} characters).`;
-    if (n === 3) {
-      const bad = clean(form.referenceLinks).find((l) => !isUrl(l));
-      if (bad) return `"${bad}" is not a full link. Start it with https://`;
-    }
-    if (n === STEP_BUDGET) return budgetError(form.budget);
-    if (n === STEP_TIMELINE && form.timelineType === 'deadline') {
-      if (!form.deadlineDate) return 'Pick a date.';
-      if (form.deadlineDate < today()) return 'Pick a date in the future.';
-    }
-    return null;
-  };
+  const handleCategorySelect = (slug: PrdCategorySlug) => {
+    setStepError(null);
+    setQuestionErrors({});
+    const changed = draft.category && draft.category !== slug;
+    track('category_selected', {
+      category: slug,
+      was_preselected: Boolean(draft.wasPreselected && draft.category === slug),
+    });
+    track('submission_step_completed', { step: 1, category: slug });
 
-  const next = () => {
-    const err = validate(step);
-    if (err) {
-      if (step === 3) setShowOptionalFields(true);
-      return setError(err);
-    }
-    go(step + 1);
-  };
-
-  const applyTemplate = (t: PromptTemplate) => {
-    setForm((f) => ({
-      ...f,
-      outcomeDescription: t.prompt,
-      title: t.title,
-      detailedDescription: t.details,
-      category: toWorkCategory(t.category) ?? f.category,
-      // A template's typical budget becomes a starting point the client can change.
-      budget: t.budgetMinor
-        ? f.budget.type === 'fixed'
-          ? { type: 'fixed', fixedMinor: t.budgetMinor }
-          : { type: 'range', minMinor: Math.round(t.budgetMinor * 0.8), maxMinor: Math.round(t.budgetMinor * 1.2) }
-        : f.budget,
+    setDraft((prev) => ({
+      ...prev,
+      category: slug,
+      // FR-SU-011: changing category clears category-specific answers while preserving description, files, and timeline
+      categoryAnswers: changed ? {} : prev.categoryAnswers,
+      currentStep: 2,
     }));
-    setError(null);
   };
 
-  const applySamplePrompt = () => {
-    if (templates.length > 0) applyTemplate(templates[0]);
-    else {
-      set('outcomeDescription', FALLBACK_SAMPLE);
-      setError(null);
-    }
+  const setAnswer = (key: string, value: string | string[]) => {
+    setQuestionErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setDraft((prev) => ({
+      ...prev,
+      categoryAnswers: { ...prev.categoryAnswers, [key]: value },
+    }));
   };
 
-  const onFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const picked = Array.from(e.target.files ?? []);
-    if (fileRef.current) fileRef.current.value = '';
-    if (!picked.length) return;
-    if (files.length + picked.length > MAX_FILES) return setError(`You can attach up to ${MAX_FILES} files.`);
-    const tooBig = picked.find((f) => f.size > MAX_ATTACHMENT_BYTES);
-    if (tooBig) return setError(`${tooBig.name} is larger than ${formatBytes(MAX_ATTACHMENT_BYTES)}.`);
+  const toggleMultiOption = (key: string, option: string) => {
+    const current = Array.isArray(draft.categoryAnswers[key]) ? (draft.categoryAnswers[key] as string[]) : [];
+    const next = current.includes(option) ? current.filter((o) => o !== option) : [...current, option];
+    setAnswer(key, next);
+  };
 
-    setUploading(true);
-    setError(null);
-    for (const file of picked) {
-      try {
-        const uploaded = await workService.uploadAttachment(file);
-        setFiles((prev) => [...prev, uploaded]);
-      } catch (err) {
-        setError(`${file.name} did not upload. ${errorMessage(err)}`);
-        break;
+  const addFiles = (incoming: File[]) => {
+    if (!incoming.length) return;
+    const existingCount = queuedFiles.length + draft.attachments.length;
+    const existingBytes =
+      queuedFiles.reduce((s, f) => s + f.file.size, 0) +
+      draft.attachments.reduce((s, a) => s + a.sizeBytes, 0);
+
+    const { accepted, error } = validateNewAttachments(incoming, existingCount, existingBytes);
+    setStepError(error);
+    if (!accepted.length) return;
+
+    const added: LocalQueuedFile[] = accepted.map((file, idx) => ({
+      id: `local-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      file,
+      attachment: {
+        id: `local-${Date.now()}-${idx}`,
+        name: file.name,
+        type: file.type,
+        sizeBytes: file.size,
+        url: null,
+      },
+    }));
+    setQueuedFiles((prev) => [...prev, ...added]);
+  };
+
+  const removeQueuedFile = (id: string) => {
+    setQueuedFiles((prev) => prev.filter((f) => f.id !== id));
+    setStepError(null);
+  };
+
+  const validateStep2 = (): boolean => {
+    const errs: Record<string, string> = {};
+    const slug = draft.category ?? 'other';
+    const descLen = draft.description.trim().length;
+
+    if (slug === 'other') {
+      if (descLen < 50) {
+        errs.description = `Please share at least 50 characters so your Coordinator can quote accurately (${descLen}/50).`;
+      } else if (descLen > 3000) {
+        errs.description = 'Description cannot exceed 3000 characters.';
+      }
+    } else {
+      if (descLen < 30) {
+        errs.description = `Please write at least 30 characters describing what you need (${descLen}/30).`;
+      } else if (descLen > 3000) {
+        errs.description = 'Description cannot exceed 3000 characters.';
       }
     }
-    setUploading(false);
-  };
 
-  const payload = (): CreateWorkRequestPayload => {
-    const title = form.title.trim();
-    return {
-      outcomeDescription: form.outcomeDescription.trim(),
-      category: form.category,
-      ...(title ? { title } : {}),
-      detailedDescription: form.detailedDescription.trim() || undefined,
-      requiredFeatures: clean(form.requiredFeatures),
-      referenceLinks: clean(form.referenceLinks),
-      preferredTech: form.preferredTech.trim() || undefined,
-      additionalNotes: form.additionalNotes.trim() || undefined,
-      ...budgetFields(form.budget),
-      timelineType: form.timelineType,
-      deadlineDate: form.timelineType === 'deadline' ? form.deadlineDate : undefined,
-      attachments: files.flatMap((f) => (f.input ? [f.input] : [])),
-    };
-  };
+    if (draft.additionalNotes.length > 1000) {
+      errs.additionalNotes = 'Additional notes cannot exceed 1000 characters.';
+    }
 
-  const save = async (mode: 'draft' | 'submit') => {
-    for (const n of [1, 3, STEP_BUDGET, STEP_TIMELINE]) {
-      const err = validate(n);
-      if (err) {
-        setError(err);
-        if (mode === 'submit') {
-          go(n);
-          setError(err);
-          if (n === 3) setShowOptionalFields(true);
+    for (const q of activeCategory.questions) {
+      const val = draft.categoryAnswers[q.key];
+      const str = typeof val === 'string' ? val.trim() : '';
+      const arr = Array.isArray(val) ? val : [];
+
+      if (q.required) {
+        if (q.type === 'multi_select') {
+          if (arr.length === 0) errs[q.key] = `Select at least one option for "${q.label}".`;
+        } else if (!str) {
+          errs[q.key] = `Please answer "${q.label}".`;
         }
-        return;
+      }
+      if (q.type === 'url' && str && !URL_RE.test(str)) {
+        errs[q.key] = 'Enter a valid link starting with http:// or https://.';
+      }
+      if (q.type === 'number' && str && (!Number.isFinite(Number(str)) || Number(str) < (q.min ?? 1))) {
+        errs[q.key] = `Enter a number of at least ${q.min ?? 1}.`;
       }
     }
-    setBusy(mode);
-    setError(null);
-    try {
-      const body = payload();
-      let project;
-      if (draftId) {
-        // PUT /work/drafts ignores attachments and timelineType today, so they are not sent.
-        // It also ignores budgetType (BACKEND-GAPS 4.18); it is sent so the fix needs no client change.
-        const { attachments: _a, timelineType: _t, ...rest } = body;
-        void _a;
-        void _t;
-        project = await workService.updateDraft(draftId, { ...rest, ...(mode === 'submit' ? { submit: true } : {}) });
-      } else {
-        project = await workService.createWorkRequest({ ...body, isDraft: mode === 'draft' });
-      }
-      void reloadDrafts();
-      if (mode === 'draft') {
-        navigate('/work');
-      } else {
-        rememberProject(project);
-        navigate(`/submitted/${encodeURIComponent(project.id)}`);
-      }
-    } catch (err) {
-      setError(errorMessage(err, 'Could not send your request. Please try again.'));
-    } finally {
-      setBusy(null);
+
+    setQuestionErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setStepError('Please fix the highlighted fields before continuing.');
+      return false;
     }
+    setStepError(null);
+    return true;
   };
 
-  if (draftState === 'loading') return <Loading label="Opening your draft..." />;
-  if (draftState === 'error')
-    return (
-      <div className="w-full max-w-3xl mx-auto py-10">
-        <ErrorBlock message={error ?? 'Could not open this draft.'} />
-        <button className={`${backBtnCls} mt-4`} onClick={() => navigate('/work')}>
-          Back to My Work
-        </button>
-      </div>
+  const goStep2Next = () => {
+    if (!validateStep2()) return;
+    track('submission_step_completed', { step: 2, category: draft.category });
+    updateDraft({ currentStep: 3 });
+  };
+
+  const goStep3Next = () => {
+    if (draft.deadlineOption === 'custom' && !draft.deadlineDate) {
+      setStepError('Pick a target date or choose another timing option.');
+      return;
+    }
+    setStepError(null);
+    track('urgency_selected', { tier: draft.urgency });
+    track('submission_step_completed', { step: 3, category: draft.category });
+    updateDraft({ currentStep: 4 });
+  };
+
+  const submitProjectToBackend = async (): Promise<void> => {
+    const slug = draft.category ?? 'other';
+    const uploadedInputs: AttachmentInput[] = [];
+
+    for (const item of queuedFiles) {
+      const existing = uploadedMapRef.current.get(item.id);
+      if (existing) {
+        uploadedInputs.push(existing);
+      } else {
+        const res = await workService.uploadAttachment(item.file);
+        uploadedMapRef.current.set(item.id, res.input);
+        uploadedInputs.push(res.input);
+      }
+    }
+
+    if (!submitKeyRef.current) {
+      submitKeyRef.current =
+        typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `sub-${Date.now()}`;
+    }
+
+    const timelineType: 'asap' | 'deadline' | 'flexible' =
+      draft.deadlineOption === 'none'
+        ? 'flexible'
+        : draft.deadlineOption === '24h'
+          ? 'asap'
+          : 'deadline';
+
+    const deadlineDate = computeDeadlineIso(draft.deadlineOption, draft.deadlineDate);
+    const detailedDescription = buildDetailedBrief(
+      slug,
+      draft.description,
+      draft.categoryAnswers,
+      draft.additionalNotes,
+      draft.urgency,
+      draft.deadlineOption,
+      draft.deadlineDate,
     );
 
-  const heading = (title: string, desc: string) => (
-    <div>
-      <div className="h-[46px] flex items-center">
-        <span className={badgeCls}>
-          Step {step} of {totalSteps} • {STEP_BADGES[step - 1]}
-        </span>
-      </div>
-      <h1 className="text-3xl lg:text-4xl font-semibold tracking-tight text-slate-950 dark:text-white leading-none mt-2">{title}</h1>
-      <p className="text-sm text-slate-600 dark:text-slate-400 font-normal leading-relaxed mt-1.5">{desc}</p>
-    </div>
-  );
+    const project = await workService.createWorkRequest(
+      {
+        outcomeDescription: draft.description.trim(),
+        category: toApiCategory(slug, draft.categoryAnswers),
+        title: deriveTitle(draft.description, slug),
+        detailedDescription,
+        additionalNotes: draft.additionalNotes.trim() || undefined,
+        attachments: uploadedInputs.length ? uploadedInputs : undefined,
+        timelineType,
+        deadlineDate,
+        deadlineText: timelineLabel(draft.deadlineOption, draft.deadlineDate),
+        urgency: draft.urgency,
+      },
+      submitKeyRef.current,
+    );
 
-  const errorBox = error ? <ErrorBlock message={error} /> : null;
+    track('task_submitted', {
+      category: slug,
+      urgency: draft.urgency,
+      attachment_count: uploadedInputs.length,
+      has_deadline: draft.deadlineOption !== 'none',
+      description_length_band: descriptionLengthBand(draft.description.trim().length),
+    });
 
-  const nav = (nextLabel: string) => (
-    <>
-      {errorBox}
-      <div className="flex items-center justify-between pt-4 border-t border-stone-200/80 dark:border-zinc-800">
-        <button className={backBtnCls} onClick={() => go(step - 1)}>
-          Back
-        </button>
-        <button className={nextBtnCls} onClick={next}>
-          <span>{nextLabel}</span>
-          <ArrowRight size={16} />
-        </button>
-      </div>
-    </>
-  );
+    submittedRef.current = true;
+    clearAnonDraft();
+    rememberProject(project);
+    navigate(`/work/${encodeURIComponent(project.id)}`);
+  };
 
-  const listEditor = (key: 'requiredFeatures' | 'referenceLinks', placeholder: string, type = 'text') => (
-    <div className="flex flex-col gap-2">
-      {form[key].map((value, i) => (
-        <div key={i} className="flex gap-2">
-          <input
-            type={type}
-            className={`${fieldCls} font-normal`}
-            placeholder={placeholder}
-            value={value}
-            maxLength={500}
-            onChange={(e) => set(key, form[key].map((v, j) => (j === i ? e.target.value : v)))}
+  const handleReviewContinue = async () => {
+    if (!draft.termsAccepted) {
+      setStepError('Please agree to the Terms of Service and Refund Policy before continuing.');
+      return;
+    }
+    setStepError(null);
+    track('submission_step_completed', { step: 4, category: draft.category });
+
+    if (isLoggedIn) {
+      setBusy(true);
+      try {
+        await submitProjectToBackend();
+      } catch (err) {
+        setStepError(errorMessage(err, 'Could not submit your task right now. Please try again.'));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    updateDraft({ currentStep: 5 });
+  };
+
+  const checkCrossSurface = async (opts: { email?: string; phoneE164?: string }): Promise<boolean> => {
+    const res = await authService.checkIdentity(opts);
+    if (res.conflict || (res.exists && res.sameSurface === false)) {
+      setCrossSurfaceError(CROSS_SURFACE_MSG);
+      track('signup_blocked', { reason: 'cross_surface' });
+      return true;
+    }
+    return false;
+  };
+
+  const handleStep5Submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStepError(null);
+    setCrossSurfaceError(null);
+
+    const errs = validateAccountFields(account);
+    if (Object.keys(errs).length > 0) {
+      setAccountErrors(errs);
+      if (errs.dateOfBirth === 'You must be 18 or over to use AssignX.') {
+        track('signup_blocked', { reason: 'age' });
+      }
+      return;
+    }
+    setAccountErrors({});
+
+    const cleanEmail = account.email.trim().toLowerCase();
+    const e164 = toE164(account.dialCode, account.phoneNumber);
+
+    setBusy(true);
+    try {
+      const blocked = await checkCrossSurface({ email: cleanEmail, phoneE164: e164 });
+      if (blocked) return;
+
+      await authService.requestCode(cleanEmail, 'LOGIN');
+      track('submission_step_completed', { step: 5, category: draft.category });
+      setOtpCode('');
+      setFailedOtpAttempts(0);
+      setResendIn(RESEND_SECONDS);
+      updateDraft({ currentStep: 6 });
+    } catch (err) {
+      setStepError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOtpComplete = async (submittedCode: string) => {
+    if (busy || failedOtpAttempts >= MAX_OTP_ATTEMPTS) return;
+    if (!/^\d{6}$/.test(submittedCode)) {
+      setStepError('Enter the 6-digit code.');
+      return;
+    }
+
+    const cleanEmail = account.email.trim().toLowerCase();
+    const e164 = toE164(account.dialCode, account.phoneNumber);
+    setBusy(true);
+    setStepError(null);
+
+    let needsRegistration = false;
+    try {
+      const codeResult = await authService.verifyCode(cleanEmail, submittedCode, 'LOGIN');
+      if (codeResult.kind === 'requires_2fa') {
+        setStepError('Two-factor authentication is enabled on this account. Please sign in on the login page first.');
+        setBusy(false);
+        return;
+      }
+      if (codeResult.kind === 'signed_in') {
+        completeSignIn(codeResult.user);
+      } else {
+        needsRegistration = true;
+      }
+    } catch (err) {
+      const msg = errorMessage(err, 'That code did not match. Please try again.');
+      if (/expert platform|doer|another surface/i.test(msg)) {
+        setCrossSurfaceError(CROSS_SURFACE_MSG);
+        track('signup_blocked', { reason: 'cross_surface' });
+      } else {
+        const nextAttempts = failedOtpAttempts + 1;
+        setFailedOtpAttempts(nextAttempts);
+        setOtpCode('');
+        setShakeKey((k) => k + 1);
+        setStepError(
+          nextAttempts >= MAX_OTP_ATTEMPTS
+            ? 'Too many failed attempts. Request a new code to try again.'
+            : msg,
+        );
+      }
+      setBusy(false);
+      return;
+    }
+
+    try {
+      if (needsRegistration) {
+        const acquisitionSource =
+          account.acquisitionSource === 'Other'
+            ? account.acquisitionOther.trim() || 'Other'
+            : account.acquisitionSource || undefined;
+
+        const user = await authService.register({
+          email: cleanEmail,
+          fullName: account.fullName.trim(),
+          phoneE164: e164,
+          dateOfBirth: account.dateOfBirth,
+          segment: account.segment || undefined,
+          businessName:
+            account.segment === 'business' || account.segment === 'agency'
+              ? account.businessName.trim() || undefined
+              : undefined,
+          acquisitionSource,
+        });
+        track('account_created', {
+          segment: account.segment || undefined,
+          acquisition_source: acquisitionSource,
+          has_whatsapp: !account.notOnWhatsApp,
+        });
+        completeSignIn(user);
+      }
+
+      track('submission_step_completed', { step: 6, category: draft.category });
+      await submitProjectToBackend();
+    } catch (err) {
+      const msg = errorMessage(err, 'Could not complete your request. Please try again.');
+      if (/expert platform|doer|another surface/i.test(msg)) {
+        setCrossSurfaceError(CROSS_SURFACE_MSG);
+        track('signup_blocked', { reason: 'cross_surface' });
+      } else {
+        setStepError(msg);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resendOtp = async () => {
+    if (resendIn > 0 || busy) return;
+    setBusy(true);
+    setStepError(null);
+    try {
+      await authService.requestCode(account.email.trim().toLowerCase(), 'LOGIN');
+      setFailedOtpAttempts(0);
+      setOtpCode('');
+      setResendIn(RESEND_SECONDS);
+    } catch (err) {
+      setStepError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderQuestionField = (q: CategoryQuestionField) => {
+    const val = draft.categoryAnswers[q.key];
+    const strVal = typeof val === 'string' ? val : '';
+    const arrVal = Array.isArray(val) ? val : [];
+    const err = questionErrors[q.key];
+    const errId = `q-${q.key}-err`;
+
+    return (
+      <div key={q.key} className="space-y-1.5">
+        <label htmlFor={`q-${q.key}`} className="block text-sm font-semibold text-slate-900 dark:text-white">
+          {q.label} {q.required && <span className="text-rose-600">*</span>}
+        </label>
+        {q.helpText && <p className="text-xs text-slate-500 dark:text-zinc-400">{q.helpText}</p>}
+
+        {q.type === 'select' && (
+          <select
+            id={`q-${q.key}`}
+            value={strVal}
+            onChange={(e) => setAnswer(q.key, e.target.value)}
+            aria-invalid={err ? 'true' : undefined}
+            aria-describedby={err ? errId : undefined}
+            className={fieldCls(Boolean(err))}
+          >
+            <option value="">Select an option</option>
+            {(q.options ?? []).map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {q.type === 'multi_select' && (
+          <div id={`q-${q.key}`} className="flex flex-wrap gap-2" role="group" aria-label={q.label}>
+            {(q.options ?? []).map((opt) => {
+              const selected = arrVal.includes(opt);
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => toggleMultiOption(q.key, opt)}
+                  aria-pressed={selected}
+                  className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium border transition-colors cursor-pointer ${
+                    selected
+                      ? 'bg-[#EE6B50] border-[#EE6B50] text-white'
+                      : 'bg-stone-50 dark:bg-zinc-900 border-stone-300 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-slate-400'
+                  }`}
+                >
+                  {opt}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {(q.type === 'yes_no' || q.type === 'yes_no_unsure') && (
+          <div id={`q-${q.key}`} className="flex flex-wrap gap-2" role="group" aria-label={q.label}>
+            {(q.type === 'yes_no' ? ['Yes', 'No'] : ['Yes', 'No', 'Not sure']).map((opt) => {
+              const selected = strVal === opt;
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setAnswer(q.key, opt)}
+                  aria-pressed={selected}
+                  className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium border transition-colors cursor-pointer ${
+                    selected
+                      ? 'bg-slate-900 dark:bg-white border-slate-900 dark:border-white text-white dark:text-slate-900'
+                      : 'bg-stone-50 dark:bg-zinc-900 border-stone-300 dark:border-zinc-700 text-slate-800 dark:text-zinc-200'
+                  }`}
+                >
+                  {opt}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {q.type === 'yes_upload' && (
+          <div className="space-y-2">
+            <div id={`q-${q.key}`} className="flex flex-wrap gap-2">
+              {['Yes', 'No'].map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setAnswer(q.key, opt)}
+                  aria-pressed={strVal === opt}
+                  className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium border transition-colors cursor-pointer ${
+                    strVal === opt
+                      ? 'bg-slate-900 dark:bg-white border-slate-900 dark:border-white text-white dark:text-slate-900'
+                      : 'bg-stone-50 dark:bg-zinc-900 border-stone-300 dark:border-zinc-700 text-slate-800 dark:text-zinc-200'
+                  }`}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+            {strVal === 'Yes' && (
+              <p className="text-xs text-slate-600 dark:text-zinc-400">
+                Attach your file in the reference files box below.
+              </p>
+            )}
+          </div>
+        )}
+
+        {q.type === 'yes_upload_or_link' && (
+          <div className="space-y-2.5">
+            <div id={`q-${q.key}`} className="flex flex-wrap gap-2">
+              {(q.options ?? ['Yes', 'No, we need to source it']).map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setAnswer(q.key, opt)}
+                  aria-pressed={strVal === opt}
+                  className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium border transition-colors cursor-pointer ${
+                    strVal === opt
+                      ? 'bg-slate-900 dark:bg-white border-slate-900 dark:border-white text-white dark:text-slate-900'
+                      : 'bg-stone-50 dark:bg-zinc-900 border-stone-300 dark:border-zinc-700 text-slate-800 dark:text-zinc-200'
+                  }`}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+            {strVal === 'Yes' && (
+              <input
+                type="url"
+                value={typeof draft.categoryAnswers[`${q.key}__link`] === 'string' ? (draft.categoryAnswers[`${q.key}__link`] as string) : ''}
+                onChange={(e) => setAnswer(`${q.key}__link`, e.target.value)}
+                placeholder="Paste a Drive/Dropbox link or attach files below"
+                className={fieldCls(false)}
+              />
+            )}
+          </div>
+        )}
+
+        {(q.type === 'text' || q.type === 'url' || q.type === 'number' || q.type === 'text_with_upload') && (
+          <>
+            <input
+              id={`q-${q.key}`}
+              type={q.type === 'number' ? 'number' : q.type === 'url' ? 'url' : 'text'}
+              min={q.min}
+              maxLength={q.maxLength}
+              value={strVal}
+              onChange={(e) => setAnswer(q.key, e.target.value)}
+              placeholder={q.placeholder}
+              aria-invalid={err ? 'true' : undefined}
+              aria-describedby={err ? errId : undefined}
+              className={fieldCls(Boolean(err))}
+            />
+            {q.type === 'text_with_upload' && (
+              <p className="text-xs text-slate-500 dark:text-zinc-400">
+                You can also attach reference files in the upload section below.
+              </p>
+            )}
+          </>
+        )}
+
+        {q.type === 'textarea' && (
+          <textarea
+            id={`q-${q.key}`}
+            rows={4}
+            maxLength={q.maxLength}
+            value={strVal}
+            onChange={(e) => setAnswer(q.key, e.target.value)}
+            placeholder={q.placeholder}
+            aria-invalid={err ? 'true' : undefined}
+            aria-describedby={err ? errId : undefined}
+            className={fieldCls(Boolean(err))}
           />
-          {form[key].length > 1 && (
-            <button
-              type="button"
-              aria-label="Remove"
-              className="px-2 text-slate-400 hover:text-red-600 cursor-pointer"
-              onClick={() => set(key, form[key].filter((_, j) => j !== i))}
-            >
-              <X size={16} />
-            </button>
+        )}
+
+        {err && (
+          <p id={errId} role="alert" aria-live="polite" className="text-xs text-rose-600 dark:text-rose-400">
+            {err}
+          </p>
+        )}
+      </div>
+    );
+  };
+
+  const totalFiles = queuedFiles.length + draft.attachments.length;
+
+  const content = (
+    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-10 w-full">
+      {/* Progress step indicator */}
+      <nav aria-label="Submission progress" className="mb-6">
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-zinc-400 mb-2">
+          <span className="font-semibold text-slate-900 dark:text-white">
+            Step {Math.min(draft.currentStep, visibleStepLabels.length)} of {visibleStepLabels.length}:{' '}
+            {visibleStepLabels[Math.min(draft.currentStep, visibleStepLabels.length) - 1]}
+          </span>
+          {!isLoggedIn && (
+            <span>No account needed until the final step</span>
           )}
         </div>
-      ))}
-      {form[key].length < 15 && (
-        <button
-          type="button"
-          className="flex items-center gap-1 text-xs font-semibold text-[#EE6B50] dark:text-orange-400 hover:underline self-start cursor-pointer"
-          onClick={() => set(key, [...form[key], ''])}
-        >
-          <Plus size={13} />
-          <span>Add another</span>
-        </button>
-      )}
-    </div>
-  );
-
-  /** A rupee amount field. The form keeps paise; the field shows whole rupees. */
-  const rupeeInput = (label: string, valueMinor: number | undefined, onChange: (minor: number | undefined) => void) => (
-    <div className="flex-1">
-      <span className="text-[11px] text-slate-400 font-medium block mb-1">{label}</span>
-      <input
-        type="number"
-        inputMode="numeric"
-        min={1}
-        step={1000}
-        aria-label={label}
-        className="w-full bg-stone-50 dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-xl px-3 py-2 text-sm text-slate-900 dark:text-white font-semibold"
-        value={valueMinor ? paiseToRupees(valueMinor) : ''}
-        onChange={(e) => {
-          const n = Number(e.target.value);
-          onChange(e.target.value === '' || !Number.isFinite(n) || n <= 0 ? undefined : rupeesToPaise(Math.floor(n)));
-        }}
-      />
-    </div>
-  );
-
-  /** PUT /work/drafts ignores budgetType (BACKEND-GAPS 4.18), so a draft keeps its budget option. */
-  const budgetLocked = (type: Budget['type']) => editingDraft && form.budget.type !== type;
-
-  const outcomeLength = form.outcomeDescription.trim().length;
-  const timelineText =
-    form.timelineType === 'asap'
-      ? 'As soon as possible'
-      : form.timelineType === 'deadline'
-        ? form.deadlineDate
-          ? `By ${formatDate(form.deadlineDate)}`
-          : 'Target date not set'
-        : 'Flexible';
-
-  return (
-    <div className="w-full max-w-5xl mx-auto pb-16">
-      {/* ── Wide Modern Stepper Bar ── */}
-      <div className="bg-white dark:bg-[#121216] border border-slate-200/90 dark:border-white/10 rounded-2xl p-4 sm:p-5 mb-8 shadow-[0_4px_20px_-2px_rgba(15,23,42,0.06),0_2px_6px_-1px_rgba(15,23,42,0.03)]">
-        <div className="flex items-center justify-between gap-4 mb-4 flex-wrap">
-          <button
-            className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white px-3 py-1.5 rounded-xl bg-stone-100/70 hover:bg-stone-200/70 dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60 transition-all cursor-pointer"
-            onClick={step === 1 ? () => navigate(editingDraft ? '/work' : '/dashboard') : () => go(step - 1)}
-          >
-            <ArrowLeft size={14} />
-            <span>{step === 1 ? (editingDraft ? 'Exit to My Work' : 'Exit to Dashboard') : 'Previous Step'}</span>
-          </button>
-
-          <div className="flex items-center gap-3 flex-wrap">
-            {editingDraft && <span className="text-xs font-medium text-slate-500 dark:text-zinc-400">Editing a saved draft</span>}
-            <span className="text-xs text-slate-500 dark:text-zinc-400 font-medium">
-              Step <strong className="text-slate-900 dark:text-white font-semibold">{step}</strong> of {totalSteps}
-            </span>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-orange-50 text-[#EE6B50] dark:bg-orange-950/60 dark:text-orange-400 border border-orange-200/60 dark:border-orange-900">
-              {Math.round((step / totalSteps) * 100)}% Complete
-            </span>
-          </div>
-        </div>
-
-        {/* Connected step progress grid spanning full width */}
-        <ol className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 sm:gap-2.5">
-          {STEPS.map((t, idx) => {
-            const stepNum = idx + 1;
-            const isActive = step === stepNum;
-            const isPassed = step > stepNum;
-
+        <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${visibleStepLabels.length}, minmax(0, 1fr))` }}>
+          {visibleStepLabels.map((label, idx) => {
+            const stepNum = (idx + 1) as AnonymousDraftState['currentStep'];
+            const done = draft.currentStep > stepNum;
+            const active = draft.currentStep === stepNum;
             return (
-              <li key={t}>
+              <button
+                key={label}
+                type="button"
+                disabled={!done}
+                onClick={() => {
+                  if (done) {
+                    setStepError(null);
+                    updateDraft({ currentStep: stepNum });
+                  }
+                }}
+                aria-label={label}
+                className={`h-2 rounded-full transition-colors ${
+                  done
+                    ? 'bg-emerald-500 cursor-pointer'
+                    : active
+                      ? 'bg-[#EE6B50]'
+                      : 'bg-slate-200 dark:bg-zinc-800 cursor-default'
+                }`}
+              />
+            );
+          })}
+        </div>
+      </nav>
+
+      {stepError && (
+        <div role="alert" aria-live="polite" className="mb-5 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-sm text-rose-700 dark:text-rose-300">
+          {stepError}
+        </div>
+      )}
+
+      {/* STEP 1: Category Selection (PRD 8.2) */}
+      {draft.currentStep === 1 && (
+        <section className="space-y-6">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
+              Which of these fits best?
+            </h1>
+            <p className="mt-1.5 text-sm text-slate-600 dark:text-zinc-400">
+              Review or refine your request below, then pick a category to continue.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="step1-hero-desc" className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1.5">
+              What do you need done
+            </label>
+            <textarea
+              id="step1-hero-desc"
+              rows={3}
+              maxLength={3000}
+              value={draft.description}
+              onChange={(e) => updateDraft({ description: e.target.value })}
+              placeholder="Describe what you need done in plain words..."
+              className={fieldCls(false)}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {PRD_CATEGORIES.map((cat) => {
+              const selected = draft.category === cat.slug;
+              return (
                 <button
+                  key={cat.slug}
                   type="button"
-                  disabled={!isPassed}
-                  onClick={() => go(stepNum)}
-                  aria-current={isActive ? 'step' : undefined}
-                  className={`w-full text-left flex items-center gap-2.5 p-2 sm:p-2.5 rounded-xl transition-all ${
-                    isPassed ? 'cursor-pointer hover:bg-stone-50 dark:hover:bg-zinc-800/40' : ''
+                  onClick={() => handleCategorySelect(cat.slug)}
+                  aria-pressed={selected}
+                  className={`min-h-[44px] text-left p-4 rounded-2xl border bg-white dark:bg-[#121216] transition-all cursor-pointer flex items-start gap-3.5 ${
+                    reducedMotion ? '' : 'hover:-translate-y-0.5'
                   } ${
-                    isActive
-                      ? 'bg-orange-50/80 dark:bg-orange-950/50 border border-orange-200 dark:border-orange-900 shadow-2xs'
-                      : isPassed
-                        ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-900/40'
-                        : 'bg-stone-50/60 dark:bg-zinc-800/30 border border-transparent opacity-60'
+                    selected
+                      ? 'border-[#EE6B50] ring-2 ring-[#EE6B50]/25 shadow-md'
+                      : 'border-stone-200 dark:border-zinc-800 hover:border-stone-300 dark:hover:border-zinc-700'
                   }`}
                 >
                   <span
-                    className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-xs font-bold transition-all ${
-                      isActive
-                        ? 'bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white shadow-2xs'
-                        : isPassed
-                          ? 'bg-emerald-500 text-white'
-                          : 'bg-stone-200 text-slate-500 dark:bg-zinc-700 dark:text-zinc-400'
-                    }`}
+                    className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: cat.bgColor, color: cat.color }}
                   >
-                    {isPassed ? <Check size={12} strokeWidth={3} /> : stepNum}
+                    <CategoryIcon category={cat.slug} size={20} />
                   </span>
-
                   <span className="min-w-0 flex-1">
-                    <span
-                      className={`block text-xs font-semibold truncate ${
-                        isActive
-                          ? 'text-[#EE6B50] dark:text-orange-400'
-                          : isPassed
-                            ? 'text-emerald-800 dark:text-emerald-300'
-                            : 'text-slate-600 dark:text-zinc-400'
-                      }`}
-                    >
-                      {t}
+                    <span className="block text-sm font-bold text-slate-950 dark:text-white">{cat.label}</span>
+                    <span className="mt-1 block text-xs text-slate-600 dark:text-zinc-400 line-clamp-2 leading-relaxed">
+                      {cat.descriptor}
                     </span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      </div>
-
-      {/* ─────────────────────────────────────────────────────────────
-          STEP 1: OBJECTIVE DEFINITION (Prompt Canvas)
-          ───────────────────────────────────────────────────────────── */}
-      {step === 1 && (
-        <div className="flex flex-col gap-6">
-          {heading(
-            'What would you like us to get done?',
-            'Describe the business outcome you need in plain English. You don’t need to worry about the technical details.',
-          )}
-
-          {/* Main Interactive Prompt Box */}
-          <div className="bg-white dark:bg-[#121216] border border-slate-200/90 dark:border-white/10 rounded-3xl p-5 sm:p-6 shadow-[0_4px_20px_-2px_rgba(15,23,42,0.06),0_2px_6px_-1px_rgba(15,23,42,0.03)] hover:shadow-[0_12px_32px_-4px_rgba(15,23,42,0.10)] transition-all flex flex-col gap-4">
-            <div className="relative">
-              <label htmlFor="outcome" className="sr-only">
-                What you need
-              </label>
-              <textarea
-                id="outcome"
-                className="w-full bg-stone-50/50 dark:bg-zinc-900/50 border border-stone-200/80 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 text-base sm:text-[17px] text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-[#EE6B50] focus:ring-4 focus:ring-orange-500/10 transition-all resize-y min-h-[160px] leading-relaxed font-normal"
-                placeholder="e.g. I need a modern website for my restaurant where customers can see our menu, reserve a table, and view our private events space..."
-                value={form.outcomeDescription}
-                maxLength={5000}
-                onChange={(e) => set('outcomeDescription', e.target.value)}
-                autoFocus
-              />
-            </div>
-
-            {/* Prompt Card Footer Actions */}
-            <div className="flex items-center justify-between flex-wrap gap-3 pt-2 border-t border-stone-100 dark:border-zinc-800/80">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-orange-50 to-amber-50 dark:from-orange-950/60 dark:to-amber-950/60 text-[#EE6B50] dark:text-orange-300 hover:text-[#D95236] dark:hover:text-white border border-orange-200 dark:border-orange-900 text-xs font-semibold shadow-2xs hover:shadow-xs transition-all cursor-pointer"
-                  onClick={applySamplePrompt}
-                >
-                  <Sparkles size={14} className="text-[#EE6B50] dark:text-orange-400" />
-                  <span>Use Sample Prompt</span>
-                </button>
-              </div>
-
-              <div className="flex items-center gap-3 text-xs text-slate-400 dark:text-zinc-500 font-normal">
-                <span>{outcomeLength} characters</span>
-                {outcomeLength >= MIN_OUTCOME && (
-                  <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
-                    <CheckCircle2 size={13} /> Ready to scope
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {errorBox}
-
-          {/* Quick Preset Inspiration Cards */}
-          <div className="pt-2">
-            <div className="flex justify-end">
-              <button
-                className="w-full sm:w-auto flex items-center justify-center gap-2 px-7 py-3.5 rounded-2xl bg-gradient-to-b from-[#FA795C] to-[#D95236] hover:brightness-105 active:scale-98 text-white font-semibold text-sm shadow-[0_4px_18px_rgba(238,107,80,0.35)] hover:shadow-[0_6px_22px_rgba(238,107,80,0.45)] disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer"
-                disabled={!form.outcomeDescription.trim()}
-                onClick={next}
-              >
-                <span>Continue to Category</span>
-                <ArrowRight size={16} />
-              </button>
-            </div>
-
-            {templates.length > 0 && (
-              <>
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-zinc-400">Or pick a popular project starting point:</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {templates.map((tmpl) => {
-                    const cat = toWorkCategory(tmpl.category) ?? 'OTHER';
-                    return (
-                      <button
-                        key={tmpl.title}
-                        type="button"
-                        onClick={() => applyTemplate(tmpl)}
-                        className="text-left bg-white dark:bg-[#121216] border border-slate-200/90 dark:border-white/10 hover:border-orange-300 dark:hover:border-orange-800/80 rounded-2xl p-4 shadow-[0_4px_20px_-2px_rgba(15,23,42,0.05),0_2px_6px_-1px_rgba(15,23,42,0.02)] hover:shadow-[0_10px_28px_-3px_rgba(15,23,42,0.09)] hover:-translate-y-0.5 transition-all cursor-pointer group flex flex-col justify-between"
-                      >
-                        <span className="block">
-                          <span className="flex items-center justify-between mb-1.5">
-                            <span className="flex items-center gap-2 font-semibold text-sm text-slate-900 dark:text-white group-hover:text-[#EE6B50] dark:group-hover:text-orange-400 transition-colors">
-                              <CategoryIcon category={cat} size={16} className="shrink-0" />
-                              <span>{tmpl.title}</span>
-                            </span>
-                            {tmpl.budgetMinor && (
-                              <span className="text-[11px] font-medium text-[#EE6B50] dark:text-orange-400 bg-orange-50 dark:bg-orange-950/60 px-2 py-0.5 rounded-full shrink-0 ml-2">
-                                {shortRupees(tmpl.budgetMinor)}
-                              </span>
-                            )}
-                          </span>
-                          <span className="block text-xs text-slate-500 dark:text-zinc-400 font-normal leading-relaxed line-clamp-2">{tmpl.prompt}</span>
-                        </span>
-                        <span className="mt-2.5 pt-2 border-t border-stone-100 dark:border-zinc-800/60 flex items-center justify-between text-[11px] text-slate-400 group-hover:text-[#EE6B50] dark:group-hover:text-orange-400 font-medium">
-                          <span>Click to apply template</span>
-                          <ArrowRight size={12} className="group-hover:translate-x-0.5 transition-transform" />
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ─────────────────────────────────────────────────────────────
-          STEP 2: CATEGORY SELECTION
-          ───────────────────────────────────────────────────────────── */}
-      {step === 2 && (
-        <div className="flex flex-col gap-6">
-          {heading('What type of work is this?', 'AssignX pairs you with a Coordinator and Experts who know this exact discipline.')}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5" role="radiogroup" aria-label="Category">
-            {categories.map((cat) => {
-              const isSelected = form.category === cat.value;
-              return (
-                <button
-                  key={cat.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  onClick={() => set('category', cat.value)}
-                  className={`text-left bg-white dark:bg-[#121216] border rounded-2xl p-4.5 cursor-pointer transition-all flex flex-col justify-between ${
-                    isSelected
-                      ? 'border-[#EE6B50] ring-2 ring-orange-500/20 shadow-md -translate-y-0.5'
-                      : 'border-stone-200/80 dark:border-zinc-800/80 hover:border-stone-300 dark:hover:border-zinc-700 shadow-2xs hover:shadow-xs'
-                  }`}
-                >
-                  <span className="flex items-center justify-between mb-3 w-full">
-                    <span className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0" style={{ backgroundColor: cat.bgColor, color: cat.color }}>
-                      <CategoryIcon category={cat.value} size={20} />
-                    </span>
-
-                    {isSelected ? (
-                      <span className="w-5 h-5 rounded-full bg-[#EE6B50] text-white flex items-center justify-center">
-                        <Check size={12} strokeWidth={3} />
-                      </span>
-                    ) : (
-                      <span className="w-4 h-4 rounded-full border border-stone-300 dark:border-zinc-700" />
-                    )}
-                  </span>
-
-                  <span className="block">
-                    <span className="block text-sm font-semibold text-slate-950 dark:text-white mb-1">{cat.label}</span>
-                    <span className="block text-xs text-slate-500 dark:text-zinc-400 font-normal leading-relaxed">{cat.description}</span>
                   </span>
                 </button>
               );
             })}
           </div>
-
-          {nav('Continue to Details')}
-        </div>
+        </section>
       )}
 
-      {/* ─────────────────────────────────────────────────────────────
-          STEP 3: WORK DETAILS & REQUIREMENTS
-          ───────────────────────────────────────────────────────────── */}
-      {step === 3 && (
-        <div className="flex flex-col gap-6">
-          {heading('Work Details & Requirements', 'More detail helps your Coordinator prepare an accurate fixed quote. Everything here is optional.')}
-
-          <div className="bg-white dark:bg-[#121216] border border-stone-200/90 dark:border-zinc-800/90 rounded-3xl p-6 shadow-xs flex flex-col gap-5">
+      {/* STEP 2: Category Question Set (PRD 8.3) */}
+      {draft.currentStep === 2 && (
+        <section className="space-y-6 bg-white dark:bg-[#121216] border border-stone-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-5 sm:p-8 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-stone-200 dark:border-zinc-800">
             <div>
-              <label className={labelCls} htmlFor="title">
-                Project Title
-              </label>
-              <input
-                id="title"
-                type="text"
-                className={`${fieldCls} font-medium`}
-                maxLength={150}
-                placeholder="e.g. Restaurant Website & Table Booking. Leave blank and we will write one."
-                value={form.title}
-                onChange={(e) => set('title', e.target.value)}
-              />
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#D95236] dark:text-[#FA795C]">
+                {activeCategory.label}
+              </span>
+              <h1 className="mt-1 text-xl sm:text-2xl font-extrabold text-slate-950 dark:text-white">
+                Tell us about your task
+              </h1>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setStepError(null);
+                updateDraft({ currentStep: 1 });
+              }}
+              className="min-h-[44px] px-3 py-2 text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-slate-950 dark:hover:text-white underline cursor-pointer"
+            >
+              Change category
+            </button>
+          </div>
 
+          <div className="space-y-5">
+            {/* Common / Something Else primary description */}
             <div>
-              <label className={labelCls} htmlFor="details">
-                Detailed Scope or Requirements
+              <label htmlFor="step2-desc" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1">
+                {activeCategory.slug === 'other' ? 'Tell us everything' : 'What do you need done'}{' '}
+                <span className="text-rose-600">*</span>
               </label>
+              <p className="text-xs text-slate-500 dark:text-zinc-400 mb-2">
+                {activeCategory.slug === 'other'
+                  ? 'The more detail you give, the more accurate your quote will be (at least 50 characters).'
+                  : 'Include goals, context, and what a good finished result looks like (30 to 3000 characters).'}
+              </p>
               <textarea
-                id="details"
-                className={`${fieldCls} p-4 font-normal leading-relaxed`}
+                id="step2-desc"
                 rows={4}
-                maxLength={10000}
-                placeholder="Mention specific features, target audience, integration needs, or success metrics..."
-                value={form.detailedDescription}
-                onChange={(e) => set('detailedDescription', e.target.value)}
+                maxLength={3000}
+                value={draft.description}
+                onChange={(e) => {
+                  setQuestionErrors((prev) => {
+                    if (!prev.description) return prev;
+                    const next = { ...prev };
+                    delete next.description;
+                    return next;
+                  });
+                  updateDraft({ description: e.target.value });
+                }}
+                aria-invalid={questionErrors.description ? 'true' : undefined}
+                aria-describedby={questionErrors.description ? 'step2-desc-err' : undefined}
+                className={fieldCls(Boolean(questionErrors.description))}
               />
+              <div className="mt-1 flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
+                <span>{draft.description.trim().length} / 3000 characters</span>
+                {questionErrors.description && (
+                  <span id="step2-desc-err" role="alert" className="text-rose-600 dark:text-rose-400 font-medium">
+                    {questionErrors.description}
+                  </span>
+                )}
+              </div>
             </div>
 
-            {/* Progressive Disclosure for Links & Attachments */}
-            {!showOptionalFields ? (
-              <button
-                type="button"
-                className="flex items-center gap-1.5 text-xs font-semibold text-[#EE6B50] dark:text-orange-400 hover:underline cursor-pointer py-1 self-start"
-                onClick={() => setShowOptionalFields(true)}
+            {/* Category-specific questions rendered from config */}
+            {activeCategory.questions.map(renderQuestionField)}
+
+            {/* Reference files (Max 8 files, 25 MB each, 100 MB total) */}
+            <div>
+              <label className="block text-sm font-semibold text-slate-900 dark:text-white mb-1">
+                {activeCategory.slug === 'other' ? 'Files that help explain it' : 'Reference files'}
+              </label>
+              <p className="text-xs text-slate-500 dark:text-zinc-400 mb-2">
+                Optional. Up to {ATTACHMENT_LIMITS.maxFiles} files, 25 MB each, 100 MB total.
+              </p>
+
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragging(false);
+                  addFiles(Array.from(e.dataTransfer.files));
+                }}
+                className={`border-2 border-dashed rounded-2xl p-5 text-center transition-colors ${
+                  isDragging
+                    ? 'border-[#EE6B50] bg-orange-50/50 dark:bg-orange-950/20'
+                    : 'border-stone-300 dark:border-zinc-700 bg-stone-50/60 dark:bg-zinc-900/40'
+                }`}
               >
-                <Plus size={14} />
-                <span>Add reference links, attachments, features, or tech preferences (Optional)</span>
-              </button>
-            ) : (
-              <div className="flex flex-col gap-4 pt-3 border-t border-stone-100 dark:border-zinc-800">
-                <div>
-                  <span className={labelCls}>Must-have Features (Optional)</span>
-                  {listEditor('requiredFeatures', 'e.g. Online table booking')}
-                </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept={ATTACHMENT_ACCEPT}
+                  className="hidden"
+                  onChange={(e) => {
+                    addFiles(Array.from(e.target.files ?? []));
+                    if (fileInputRef.current) fileInputRef.current.value = '';
+                  }}
+                />
+                <UploadCloud className="w-6 h-6 mx-auto text-slate-400" />
+                <p className="mt-2 text-xs sm:text-sm text-slate-600 dark:text-zinc-300">
+                  Drag and drop files here, or{' '}
+                  <button
+                    type="button"
+                    disabled={totalFiles >= ATTACHMENT_LIMITS.maxFiles}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="font-semibold text-[#D95236] dark:text-[#FA795C] underline cursor-pointer disabled:opacity-50"
+                  >
+                    browse files
+                  </button>
+                </p>
+              </div>
 
-                <div>
-                  <span className={labelCls}>Reference Links or Inspiration (Optional)</span>
-                  {listEditor('referenceLinks', 'https://example.com or Figma prototype link', 'url')}
-                </div>
-
-                <div>
-                  <label className={labelCls} htmlFor="tech">
-                    Preferred Technologies (Optional)
-                  </label>
-                  <input
-                    id="tech"
-                    type="text"
-                    className={`${fieldCls} font-normal`}
-                    maxLength={500}
-                    placeholder="e.g. Next.js, React, Node, Shopify, or leave it to your Coordinator"
-                    value={form.preferredTech}
-                    onChange={(e) => set('preferredTech', e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <label className={labelCls} htmlFor="notes">
-                    Additional Notes (Optional)
-                  </label>
-                  <textarea
-                    id="notes"
-                    className={`${fieldCls} font-normal leading-relaxed`}
-                    rows={2}
-                    maxLength={5000}
-                    value={form.additionalNotes}
-                    onChange={(e) => set('additionalNotes', e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <span className={labelCls}>Attachments (Optional)</span>
-                  {editingDraft ? (
-                    <p className="text-xs text-slate-500 dark:text-zinc-400">
-                      Files cannot be added to a saved draft yet. Send the request, then share files with your Coordinator in the project chat.
-                    </p>
-                  ) : (
-                    <>
-                      <input ref={fileRef} type="file" className="hidden" multiple onChange={onFiles} />
+              {queuedFiles.length > 0 && (
+                <ul className="mt-3 space-y-2">
+                  {queuedFiles.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-stone-50 dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 text-xs sm:text-sm"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Paperclip className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="truncate font-medium text-slate-800 dark:text-zinc-200">{item.file.name}</span>
+                        <span className="text-slate-500 shrink-0">({formatBytes(item.file.size)})</span>
+                      </span>
                       <button
                         type="button"
-                        disabled={uploading || files.length >= MAX_FILES}
-                        onClick={() => fileRef.current?.click()}
-                        className="w-full border-2 border-dashed border-stone-200 dark:border-zinc-800 rounded-2xl p-5 text-center bg-stone-50/50 dark:bg-zinc-900/30 hover:bg-orange-50/30 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                        aria-label={`Remove ${item.file.name}`}
+                        onClick={() => removeQueuedFile(item.id)}
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
                       >
-                        {uploading ? (
-                          <Loader2 size={24} className="text-[#EE6B50] mx-auto mb-1.5 animate-spin" />
-                        ) : (
-                          <UploadCloud size={24} className="text-[#EE6B50] mx-auto mb-1.5" />
-                        )}
-                        <span className="block text-xs font-semibold text-slate-800 dark:text-white">
-                          {uploading ? 'Uploading attachments...' : 'Click to attach mockups, briefs, or assets'}
-                        </span>
-                        <span className="block text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5">
-                          Up to {MAX_FILES} files, {formatBytes(MAX_ATTACHMENT_BYTES)} each
-                        </span>
+                        <X className="w-4 h-4" />
                       </button>
-                    </>
-                  )}
-
-                  {files.length > 0 && (
-                    <ul className="flex flex-wrap gap-2 mt-2.5">
-                      {files.map((f, i) => (
-                        <li
-                          key={f.attachment.id || i}
-                          className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1 rounded-full bg-orange-50 text-[#D95236] dark:bg-orange-950/60 dark:text-orange-300 border border-orange-100 dark:border-orange-900"
-                        >
-                          <Paperclip size={12} />
-                          <span className="max-w-[220px] truncate">{f.attachment.name}</span>
-                          <span className="text-[10px] opacity-70">{formatBytes(f.attachment.sizeBytes)}</span>
-                          {f.input && (
-                            <button
-                              type="button"
-                              aria-label={`Remove ${f.attachment.name}`}
-                              onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
-                              className="ml-1 hover:text-red-600 font-bold cursor-pointer"
-                            >
-                              <X size={12} />
-                            </button>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {nav('Continue to Budget')}
-        </div>
-      )}
-
-      {/* ─────────────────────────────────────────────────────────────
-          STEP 4: BUDGET ALLOCATION
-          ───────────────────────────────────────────────────────────── */}
-      {step === STEP_BUDGET && (
-        <div className="flex flex-col gap-6">
-          {heading(
-            'What budget do you have in mind?',
-            'Tell us what you can spend. Your Coordinator uses it to shape one fixed quote, and you pay only if you accept it.',
-          )}
-
-          {editingDraft && (
-            <p className="text-xs text-slate-500 dark:text-zinc-400 -mt-2">
-              For a saved draft you can change the amounts, but not switch between these options yet.
-            </p>
-          )}
-
-          {/* Quick preset chips */}
-          <div className="flex gap-2 flex-wrap">
-            {(!editingDraft || form.budget.type === 'fixed') && BUDGET_PRESETS.map((amount) => {
-              const minor = rupeesToPaise(amount);
-              const active = form.budget.type === 'fixed' && form.budget.fixedMinor === minor;
-              return (
-                <button
-                  key={amount}
-                  type="button"
-                  aria-pressed={active}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                    active
-                      ? 'bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white shadow-xs'
-                      : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border border-stone-200 dark:border-zinc-800 hover:bg-stone-50'
-                  }`}
-                  onClick={() => set('budget', { type: 'fixed', fixedMinor: minor })}
-                >
-                  ₹{amount.toLocaleString('en-IN')}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-col gap-3" role="radiogroup" aria-label="Budget">
-            {/* Range */}
-            <label className={`${optionCardCls(form.budget.type === 'range')} ${budgetLocked('range') ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
-              <input
-                type="radio"
-                name="budget_type"
-                disabled={budgetLocked('range')}
-                checked={form.budget.type === 'range'}
-                onChange={() =>
-                  set('budget', form.budget.type === 'range' ? form.budget : { ...DEFAULT_BUDGET, ...pickRange(form.budget) })
-                }
-                className="mt-1 accent-[#EE6B50]"
-              />
-              <div className="flex-1 min-w-0">
-                <h3 className="text-sm font-semibold text-slate-950 dark:text-white mb-0.5">Budget Range</h3>
-                <p className={`text-xs text-slate-500 dark:text-zinc-400 font-normal ${form.budget.type === 'range' ? 'mb-3' : ''}`}>
-                  Give a flexible minimum and maximum.
-                </p>
-
-                {form.budget.type === 'range' && (
-                  <div className="flex gap-3 items-center max-w-md">
-                    {rupeeInput('Min (₹)', form.budget.minMinor, (v) => set('budget', { ...form.budget, minMinor: v }))}
-                    <span className="text-slate-400 font-semibold text-xs mt-5">to</span>
-                    {rupeeInput('Max (₹)', form.budget.maxMinor, (v) => set('budget', { ...form.budget, maxMinor: v }))}
-                  </div>
-                )}
-              </div>
-            </label>
-
-            {/* Fixed */}
-            <label className={`${optionCardCls(form.budget.type === 'fixed')} ${budgetLocked('fixed') ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
-              <input
-                type="radio"
-                name="budget_type"
-                disabled={budgetLocked('fixed')}
-                checked={form.budget.type === 'fixed'}
-                onChange={() =>
-                  set('budget', form.budget.type === 'fixed' ? form.budget : { type: 'fixed', fixedMinor: form.budget.maxMinor ?? rupeesToPaise(75_000) })
-                }
-                className="mt-1 accent-[#EE6B50]"
-              />
-              <div className="flex-1 min-w-0">
-                <h3 className="text-sm font-semibold text-slate-950 dark:text-white mb-0.5">Fixed Budget</h3>
-                <p className={`text-xs text-slate-500 dark:text-zinc-400 font-normal ${form.budget.type === 'fixed' ? 'mb-3' : ''}`}>
-                  A firm ceiling for the entire scope.
-                </p>
-
-                {form.budget.type === 'fixed' && (
-                  <div className="max-w-[240px] flex">
-                    {rupeeInput('Amount (₹)', form.budget.fixedMinor, (v) => set('budget', { type: 'fixed', fixedMinor: v }))}
-                  </div>
-                )}
-              </div>
-            </label>
-
-            {/* Estimate by AssignX */}
-            <label className={`${optionCardCls(form.budget.type === 'estimate')} ${budgetLocked('estimate') ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
-              <input
-                type="radio"
-                name="budget_type"
-                disabled={budgetLocked('estimate')}
-                checked={form.budget.type === 'estimate'}
-                onChange={() => set('budget', { type: 'estimate' })}
-                className="mt-1 accent-[#EE6B50]"
-              />
-              <div className="flex-1 min-w-0">
-                <h3 className="text-sm font-semibold text-slate-950 dark:text-white mb-0.5">I need AssignX to estimate it</h3>
-                <p className="text-xs text-slate-500 dark:text-zinc-400 font-normal">
-                  Your Coordinator will review the brief and send a fixed quote.
-                </p>
-              </div>
-            </label>
-          </div>
-
-          {nav('Continue to Timeline')}
-        </div>
-      )}
-
-      {/* ─────────────────────────────────────────────────────────────
-          STEP 5: TIMELINE
-          ───────────────────────────────────────────────────────────── */}
-      {step === STEP_TIMELINE && (
-        <div className="flex flex-col gap-6">
-          {heading('When do you need this completed?', 'Your fixed quote will include a delivery date based on this.')}
-
-          {editingDraft && (
-            <p className="text-xs text-slate-500 dark:text-zinc-400 -mt-2">
-              For a saved draft you can change the date, but not switch between these options yet.
-            </p>
-          )}
-
-          <div className="flex flex-col gap-3" role="radiogroup" aria-label="Timeline">
-            {TIMELINE_OPTIONS.map((o) => {
-              const selected = form.timelineType === o.id;
-              const locked = editingDraft && !selected;
-              return (
-                <label key={o.id} className={`${optionCardCls(selected)} ${locked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
-                  <input
-                    type="radio"
-                    name="timeline_type"
-                    disabled={locked}
-                    checked={selected}
-                    onChange={() => set('timelineType', o.id)}
-                    className="mt-1 accent-[#EE6B50]"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <h3 className="text-sm font-semibold text-slate-950 dark:text-white mb-0.5">{o.title}</h3>
-                    <p className={`text-xs text-slate-500 dark:text-zinc-400 font-normal ${o.id === 'deadline' && selected ? 'mb-3' : ''}`}>{o.desc}</p>
-
-                    {o.id === 'deadline' && selected && (
-                      <div className="max-w-[240px]">
-                        <input
-                          type="date"
-                          min={today()}
-                          className="w-full bg-stone-50 dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-xl px-3 py-2 text-sm text-slate-900 dark:text-white font-semibold"
-                          value={form.deadlineDate}
-                          onChange={(e) => set('deadlineDate', e.target.value)}
-                        />
-                      </div>
-                    )}
-                  </div>
-                </label>
-              );
-            })}
-          </div>
-
-          {nav('Review Work Request')}
-        </div>
-      )}
-
-      {/* ─────────────────────────────────────────────────────────────
-          STEP 6: BRIEF & REVIEW
-          ───────────────────────────────────────────────────────────── */}
-      {step === STEP_REVIEW && (
-        <div className="flex flex-col gap-6">
-          {heading(
-            'Confirm Your Work Request',
-            'A Coordinator will review your request and send you one fixed quote. You pay only if you accept it.',
-          )}
-
-          <div className="flex flex-col gap-4">
-            {/* Scope Brief Box */}
-            <div className="bg-white dark:bg-[#121216] border border-stone-200/90 dark:border-zinc-800/90 rounded-2xl p-5 shadow-xs">
-              <div className="flex justify-between items-center mb-2">
-                <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Scope Brief</span>
-                <button className="text-xs font-semibold text-[#EE6B50] hover:underline cursor-pointer" onClick={() => go(1)}>
-                  Edit
-                </button>
-              </div>
-              <h3 className="text-base font-semibold text-slate-950 dark:text-white mb-1.5">
-                {form.title.trim() || 'Title will be written from your description'}
-              </h3>
-              <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed font-normal whitespace-pre-line">{form.outcomeDescription.trim()}</p>
-              {clean(form.requiredFeatures).length > 0 && (
-                <ul className="mt-3 list-disc pl-5 text-xs text-slate-600 dark:text-zinc-400 space-y-0.5">
-                  {clean(form.requiredFeatures).map((f) => (
-                    <li key={f}>{f}</li>
+                    </li>
                   ))}
                 </ul>
               )}
             </div>
 
-            {/* Summary Pods */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className={podCls}>
-                <div className="flex justify-between items-center mb-2">
-                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Category</span>
-                  <button className="text-xs font-semibold text-[#EE6B50] hover:underline cursor-pointer" onClick={() => go(2)}>
-                    Edit
-                  </button>
-                </div>
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold bg-orange-50 text-[#EE6B50] dark:bg-orange-950/60 dark:text-orange-400 px-2.5 py-0.5 rounded-full">
-                  <CategoryIcon category={form.category} size={12} />
-                  {categoryLabel(form.category)}
-                </span>
+            {activeCategory.slug !== 'other' && (
+              <div>
+                <label htmlFor="step2-notes" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1">
+                  Anything else we should know
+                </label>
+                <textarea
+                  id="step2-notes"
+                  rows={2}
+                  maxLength={1000}
+                  value={draft.additionalNotes}
+                  onChange={(e) => updateDraft({ additionalNotes: e.target.value })}
+                  placeholder="Optional constraints, preferences, or context (up to 1000 characters)"
+                  className={fieldCls(Boolean(questionErrors.additionalNotes))}
+                />
+                {questionErrors.additionalNotes && (
+                  <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                    {questionErrors.additionalNotes}
+                  </p>
+                )}
               </div>
+            )}
+          </div>
 
-              <div className={podCls}>
-                <div className="flex justify-between items-center mb-2">
-                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Budget</span>
-                  <button className="text-xs font-semibold text-[#EE6B50] hover:underline cursor-pointer" onClick={() => go(STEP_BUDGET)}>
-                    Edit
-                  </button>
-                </div>
-                <div className="text-sm font-semibold text-slate-950 dark:text-white">{budgetText(form.budget)}</div>
-              </div>
+          <div className="pt-4 border-t border-stone-200 dark:border-zinc-800 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setStepError(null);
+                updateDraft({ currentStep: 1 });
+              }}
+              className="min-h-[44px] px-4 py-2.5 rounded-xl border border-stone-300 dark:border-zinc-700 text-sm font-semibold text-slate-700 dark:text-zinc-300 hover:bg-stone-50 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+            <button
+              type="button"
+              onClick={goStep2Next}
+              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-sm font-semibold inline-flex items-center gap-2 hover:brightness-105 cursor-pointer shadow-xs"
+            >
+              <span>Continue</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </section>
+      )}
 
-              <div className={podCls}>
-                <div className="flex justify-between items-center mb-2">
-                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Timeline</span>
-                  <button className="text-xs font-semibold text-[#EE6B50] hover:underline cursor-pointer" onClick={() => go(STEP_TIMELINE)}>
-                    Edit
-                  </button>
-                </div>
-                <div className="text-sm font-semibold text-slate-950 dark:text-white">{timelineText}</div>
-              </div>
+      {/* STEP 3: Timeline & Urgency (PRD 8.4) */}
+      {draft.currentStep === 3 && (
+        <section className="space-y-6 bg-white dark:bg-[#121216] border border-stone-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-5 sm:p-8 shadow-xs">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 dark:text-white">
+              Timeline and urgency
+            </h1>
+            <p className="mt-1 text-sm text-slate-600 dark:text-zinc-400">
+              Let your Coordinator know when you need this and how fast to prioritise it. You will receive one fixed quote before paying.
+            </p>
+          </div>
 
-              <div className={podCls}>
-                <div className="flex justify-between items-center mb-2">
-                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Files</span>
+          <div className="space-y-3">
+            <label className="block text-sm font-semibold text-slate-900 dark:text-white">When do you need it</label>
+            <div className="flex flex-wrap gap-2">
+              {DEADLINE_QUICK_OPTIONS.map((opt) => {
+                const selected = draft.deadlineOption === opt.value;
+                return (
                   <button
-                    className="text-xs font-semibold text-[#EE6B50] hover:underline cursor-pointer"
-                    onClick={() => {
-                      setShowOptionalFields(true);
-                      go(3);
-                    }}
+                    key={opt.value}
+                    type="button"
+                    onClick={() => updateDraft({ deadlineOption: opt.value })}
+                    aria-pressed={selected}
+                    className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium border transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-slate-900 dark:bg-white border-slate-900 dark:border-white text-white dark:text-slate-900'
+                        : 'bg-stone-50 dark:bg-zinc-900 border-stone-300 dark:border-zinc-700 text-slate-800 dark:text-zinc-200'
+                    }`}
                   >
-                    Edit
+                    {opt.label}
                   </button>
-                </div>
-                <div className="text-sm font-semibold text-slate-950 dark:text-white">
-                  {files.length ? `${files.length} attached` : 'No files attached'}
-                </div>
+                );
+              })}
+            </div>
+
+            {draft.deadlineOption === 'custom' && (
+              <div className="pt-2 max-w-xs">
+                <label htmlFor="step3-custom-date" className="block text-xs font-semibold text-slate-700 dark:text-zinc-300 mb-1.5">
+                  Target date
+                </label>
+                <input
+                  id="step3-custom-date"
+                  type="date"
+                  min={localToday()}
+                  value={draft.deadlineDate ?? ''}
+                  onChange={(e) => updateDraft({ deadlineDate: e.target.value })}
+                  className={fieldCls(false)}
+                />
               </div>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <label className="block text-sm font-semibold text-slate-900 dark:text-white">Urgency tier</label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {URGENCY_TIERS.map((tier) => {
+                const selected = draft.urgency === tier.value;
+                return (
+                  <button
+                    key={tier.value}
+                    type="button"
+                    onClick={() => updateDraft({ urgency: tier.value })}
+                    aria-pressed={selected}
+                    className={`min-h-[44px] text-left p-4 rounded-2xl border transition-all cursor-pointer ${
+                      selected
+                        ? 'border-[#EE6B50] ring-2 ring-[#EE6B50]/25 bg-orange-50/40 dark:bg-orange-950/20'
+                        : 'border-stone-200 dark:border-zinc-800 bg-stone-50/50 dark:bg-zinc-900/40 hover:border-stone-300'
+                    }`}
+                  >
+                    <span className="flex items-center justify-between">
+                      <span className="text-sm font-bold text-slate-950 dark:text-white">{tier.label}</span>
+                      {selected && <Check className="w-4 h-4 text-[#EE6B50]" />}
+                    </span>
+                    <span className="mt-1 block text-xs text-slate-600 dark:text-zinc-400">{tier.description}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {errorBox}
-
-          <div className="flex items-center justify-between pt-4 border-t border-stone-200/80 dark:border-zinc-800 gap-3 flex-wrap">
-            <button type="button" disabled={busy !== null || uploading} className={backBtnCls} onClick={() => void save('draft')}>
-              {busy === 'draft' ? 'Saving...' : 'Save as Draft'}
-            </button>
-
+          <div className="pt-4 border-t border-stone-200 dark:border-zinc-800 flex items-center justify-between gap-3">
             <button
               type="button"
-              disabled={busy !== null || uploading}
-              className="flex items-center gap-2 px-7 py-3 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] hover:brightness-105 active:scale-98 text-white font-semibold text-sm shadow-sm hover:shadow-md disabled:opacity-60 transition-all cursor-pointer"
-              onClick={() => void save('submit')}
+              onClick={() => {
+                setStepError(null);
+                updateDraft({ currentStep: 2 });
+              }}
+              className="min-h-[44px] px-4 py-2.5 rounded-xl border border-stone-300 dark:border-zinc-700 text-sm font-semibold text-slate-700 dark:text-zinc-300 hover:bg-stone-50 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              {busy === 'submit' ? (
-                <>
-                  <Loader2 size={16} className="animate-spin" />
-                  <span>Submitting Work Request...</span>
-                </>
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+            <button
+              type="button"
+              onClick={goStep3Next}
+              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-sm font-semibold inline-flex items-center gap-2 hover:brightness-105 cursor-pointer shadow-xs"
+            >
+              <span>Review task</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* STEP 4: Review (PRD 8.5) */}
+      {draft.currentStep === 4 && (
+        <section className="space-y-6 bg-white dark:bg-[#121216] border border-stone-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-5 sm:p-8 shadow-xs">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 dark:text-white">Review your request</h1>
+            <p className="mt-1 text-sm text-slate-600 dark:text-zinc-400">
+              Check everything below before we prepare your fixed quote.
+            </p>
+          </div>
+
+          <div className="space-y-4">
+            <div className="p-4 rounded-2xl border border-stone-200 dark:border-zinc-800 bg-stone-50/60 dark:bg-zinc-900/40">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                  Category and brief
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => updateDraft({ currentStep: 1 })}
+                  className="text-xs font-semibold text-[#D95236] dark:text-[#FA795C] underline cursor-pointer"
+                >
+                  Edit
+                </button>
+              </div>
+              <p className="text-sm font-bold text-slate-950 dark:text-white">{activeCategory.label}</p>
+              <p className="mt-1.5 text-sm text-slate-700 dark:text-zinc-300 whitespace-pre-wrap">{draft.description}</p>
+            </div>
+
+            <div className="p-4 rounded-2xl border border-stone-200 dark:border-zinc-800 bg-stone-50/60 dark:bg-zinc-900/40">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                  Category answers and files
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => updateDraft({ currentStep: 2 })}
+                  className="text-xs font-semibold text-[#D95236] dark:text-[#FA795C] underline cursor-pointer"
+                >
+                  Edit
+                </button>
+              </div>
+              {activeCategory.questions.length === 0 ? (
+                <p className="text-sm text-slate-600 dark:text-zinc-400">Free-form brief provided.</p>
+              ) : (
+                <dl className="space-y-2 text-sm">
+                  {activeCategory.questions.map((q) => {
+                    const val = draft.categoryAnswers[q.key];
+                    const formatted = Array.isArray(val) ? val.join(', ') : (val ?? '').trim();
+                    if (!formatted) return null;
+                    return (
+                      <div key={q.key} className="flex flex-col sm:flex-row sm:justify-between gap-1">
+                        <dt className="text-slate-500 dark:text-zinc-400">{q.label}</dt>
+                        <dd className="font-medium text-slate-900 dark:text-white sm:text-right">{formatted}</dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+              )}
+              {queuedFiles.length > 0 && (
+                <p className="mt-3 text-xs text-slate-600 dark:text-zinc-400">
+                  Attached files: {queuedFiles.map((f) => f.file.name).join(', ')}
+                </p>
+              )}
+              {draft.additionalNotes.trim() && (
+                <p className="mt-2 text-xs text-slate-600 dark:text-zinc-400">Notes: {draft.additionalNotes.trim()}</p>
+              )}
+            </div>
+
+            <div className="p-4 rounded-2xl border border-stone-200 dark:border-zinc-800 bg-stone-50/60 dark:bg-zinc-900/40">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                  Timeline and urgency
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => updateDraft({ currentStep: 3 })}
+                  className="text-xs font-semibold text-[#D95236] dark:text-[#FA795C] underline cursor-pointer"
+                >
+                  Edit
+                </button>
+              </div>
+              <p className="text-sm text-slate-800 dark:text-zinc-200">
+                Timing: <strong>{timelineLabel(draft.deadlineOption, draft.deadlineDate)}</strong>
+              </p>
+              <p className="mt-1 text-sm text-slate-800 dark:text-zinc-200">
+                Urgency: <strong>{URGENCY_TIERS.find((u) => u.value === draft.urgency)?.label}</strong>
+              </p>
+            </div>
+          </div>
+
+          <label className="flex items-start gap-3 p-3.5 rounded-xl border border-stone-200 dark:border-zinc-800 bg-stone-50/40 dark:bg-zinc-900/30 text-xs sm:text-sm text-slate-700 dark:text-zinc-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={draft.termsAccepted}
+              onChange={(e) => updateDraft({ termsAccepted: e.target.checked })}
+              className="mt-0.5 w-4 h-4 rounded accent-[#EE6B50]"
+            />
+            <span>
+              I agree to the{' '}
+              <a
+                href="/terms-of-service"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-slate-950 dark:text-white"
+              >
+                Terms of Service
+              </a>{' '}
+              and{' '}
+              <a
+                href="/refund-policy"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold text-slate-950 dark:text-white"
+              >
+                Refund Policy
+              </a>
+              .
+            </span>
+          </label>
+
+          <div className="pt-4 border-t border-stone-200 dark:border-zinc-800 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => updateDraft({ currentStep: 3 })}
+              className="min-h-[44px] px-4 py-2.5 rounded-xl border border-stone-300 dark:border-zinc-700 text-sm font-semibold text-slate-700 dark:text-zinc-300 hover:bg-stone-50 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+            <button
+              type="button"
+              disabled={!draft.termsAccepted || busy}
+              onClick={() => void handleReviewContinue()}
+              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-sm font-semibold inline-flex items-center gap-2 hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+            >
+              {busy ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <>
-                  <span>Submit Work Request</span>
-                  <ArrowRight size={16} />
+                  <span>{isLoggedIn ? 'Submit task' : 'Continue'}</span>
+                  <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
           </div>
-        </div>
+        </section>
       )}
+
+      {/* STEP 5: Account Creation (PRD 8.6) */}
+      {draft.currentStep === 5 && !isLoggedIn && (
+        <section className="space-y-6 bg-white dark:bg-[#121216] border border-stone-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-5 sm:p-8 shadow-xs">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 dark:text-white">
+              Where should we send your quote?
+            </h1>
+            <p className="mt-1 text-sm text-slate-600 dark:text-zinc-400">
+              We will send a 6-digit code to verify your email and link your task to your account.
+            </p>
+          </div>
+
+          {crossSurfaceError && <CrossSurfaceNotice message={crossSurfaceError} />}
+
+          <form onSubmit={handleStep5Submit} className="space-y-5" noValidate>
+            <ClientAccountFields
+              values={account}
+              onChange={(next) => {
+                setAccount(next);
+                setAccountErrors({});
+              }}
+              errors={accountErrors}
+              onBlurIdentity={(field) => {
+                if (field === 'email' && account.email.includes('@')) {
+                  void checkCrossSurface({ email: account.email.trim().toLowerCase() });
+                } else if (field === 'phone') {
+                  const e164 = toE164(account.dialCode, account.phoneNumber);
+                  if (e164.length >= 8) void checkCrossSurface({ phoneE164: e164 });
+                }
+              }}
+              idPrefix="sub-acc"
+            />
+
+            <div className="pt-4 border-t border-stone-200 dark:border-zinc-800 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => updateDraft({ currentStep: 4 })}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl border border-stone-300 dark:border-zinc-700 text-sm font-semibold text-slate-700 dark:text-zinc-300 hover:bg-stone-50 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back</span>
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-[44px] px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-sm font-semibold inline-flex items-center gap-2 hover:brightness-105 disabled:opacity-50 cursor-pointer shadow-xs"
+              >
+                {busy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    <span>Send verification code</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* STEP 6: Email Verification (PRD 8.7) */}
+      {draft.currentStep === 6 && !isLoggedIn && (
+        <section className="space-y-6 bg-white dark:bg-[#121216] border border-stone-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-5 sm:p-8 shadow-xs">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 dark:text-white">Verify your email</h1>
+            <p className="mt-1 text-sm text-slate-600 dark:text-zinc-400">
+              Enter the 6-digit code sent to <strong className="text-slate-900 dark:text-white">{account.email.trim().toLowerCase()}</strong>.
+            </p>
+          </div>
+
+          {crossSurfaceError && <CrossSurfaceNotice message={crossSurfaceError} />}
+
+          <div className="space-y-4">
+            <OtpInput
+              value={otpCode}
+              onChange={setOtpCode}
+              onComplete={(c) => void handleOtpComplete(c)}
+              disabled={busy}
+              locked={failedOtpAttempts >= MAX_OTP_ATTEMPTS}
+              hasError={Boolean(stepError)}
+              errorShakeKey={shakeKey}
+            />
+
+            <div className="flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setStepError(null);
+                  setOtpCode('');
+                  updateDraft({ currentStep: 5 });
+                }}
+                className="min-h-[44px] inline-flex items-center font-semibold text-slate-600 dark:text-zinc-300 underline cursor-pointer"
+              >
+                Change email
+              </button>
+              <button
+                type="button"
+                disabled={resendIn > 0 || busy}
+                onClick={() => void resendOtp()}
+                className="min-h-[44px] inline-flex items-center font-semibold text-[#D95236] dark:text-[#FA795C] underline cursor-pointer disabled:opacity-50 disabled:no-underline disabled:cursor-not-allowed"
+              >
+                {resendIn > 0 ? `Resend in ${resendIn}s` : 'Resend code'}
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-stone-200 dark:border-zinc-800 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => updateDraft({ currentStep: 5 })}
+              className="min-h-[44px] px-4 py-2.5 rounded-xl border border-stone-300 dark:border-zinc-700 text-sm font-semibold text-slate-700 dark:text-zinc-300 hover:bg-stone-50 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+            <button
+              type="button"
+              disabled={busy || failedOtpAttempts >= MAX_OTP_ATTEMPTS || otpCode.length !== 6}
+              onClick={() => void handleOtpComplete(otpCode)}
+              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-sm font-semibold inline-flex items-center gap-2 hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+            >
+              {busy ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <>
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Verify and submit</span>
+                </>
+              )}
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+
+  if (isLoggedIn) {
+    return content;
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#FAF8F5] dark:bg-[#09090D] text-slate-900 dark:text-slate-100">
+      <PublicHeader />
+      <main className="flex-1 flex flex-col">{content}</main>
+      <PublicFooter compact />
     </div>
   );
 };

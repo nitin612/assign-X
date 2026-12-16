@@ -1,380 +1,170 @@
-import React, { useState, useEffect, useRef } from 'react';
-import {
-  Search,
-  ArrowRight,
-  Code2,
-  Video,
-  Bot,
-  Smartphone,
-  Palette,
-  X,
-  ChevronRight,
-  CheckCircle2,
-  ShieldCheck
-} from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowRight, CheckCircle2, RotateCcw } from 'lucide-react';
 import { useNavigation } from '../../context/NavigationContext';
+import { PRD_CATEGORIES, type PrdCategorySlug } from '../../config/prdCategories';
+import { hasResumableDraft, loadAnonDraft } from '../../lib/draftFlow';
+import { usePrefersReducedMotion } from '../../lib/motion';
+import { track } from '../../lib/analytics';
 import heroBackgroundVideo from '../../assets/backvideo.mp4';
 
-interface SuggestionItem {
-  query: string;
-  category: string;
-  icon: React.ElementType;
-  duration: string;
-}
-
-const POPULAR_TAGS = [
-  { label: 'Web & SaaS MVPs', category: 'Website Development' },
-  { label: 'AI Agents & LLMs', category: 'AI & Automation' },
-  { label: 'Video Editing & 3D', category: 'Video Editing' },
-  { label: 'iOS & Android Apps', category: 'Mobile App Development' },
-  { label: 'Figma UI/UX Design', category: 'UI/UX Design' },
-  { label: 'Cloud & DevOps', category: 'Website Development' },
-];
-
-const TYPING_PHRASES = [
-  'Next.js SaaS MVP with Stripe & Supabase...',
-  '4K Commercial Video Editing & 3D Motion...',
-  'AI Agent & LangChain Workflow Automation...',
-  'iOS & Android Mobile App in React Native...',
-  'Figma UI/UX Design System & Prototype...',
-  'Cloud Architecture & AWS DevOps Setup...',
-  'PostgreSQL Database & Supabase APIs...'
-];
-
-const SEARCH_SUGGESTIONS: SuggestionItem[] = [
-  {
-    query: 'Build a Fullstack Next.js SaaS MVP with Stripe & Supabase',
-    category: 'Website Development',
-    icon: Code2,
-    duration: '5-7 Days Sprint',
-  },
-  {
-    query: '4K Commercial Video Editing, 3D Motion & Viral Reels for Launch',
-    category: 'Video Editing',
-    icon: Video,
-    duration: '3-4 Days Sprint',
-  },
-  {
-    query: 'Autonomous AI Customer Support Agent with LangChain & Vector RAG',
-    category: 'AI & Automation',
-    icon: Bot,
-    duration: '4-6 Days Sprint',
-  },
-  {
-    query: 'Cross-Platform Mobile App in React Native with Biometric Auth',
-    category: 'Mobile App Development',
-    icon: Smartphone,
-    duration: '8-12 Days Sprint',
-  },
-  {
-    query: 'Figma UI/UX Design System & High-Fidelity Clickable Prototype',
-    category: 'UI/UX Design',
-    icon: Palette,
-    duration: '3-5 Days Sprint',
-  },
-];
-
-const TRUSTED_COMPANIES = [
-  { name: 'Vercel', icon: '▲', color: 'text-slate-800 dark:text-white' },
-  { name: 'Stripe', icon: 'S', color: 'text-indigo-600 dark:text-indigo-400 font-bold font-serif' },
-  { name: 'Supabase', icon: '◆', color: 'text-emerald-500' },
-  { name: 'Databricks', icon: '▤', color: 'text-red-500' },
-  { name: 'Linear', icon: '⌘', color: 'text-violet-500' },
-  { name: 'Retool', icon: '◎', color: 'text-sky-500' },
-  { name: 'Loom', icon: '✱', color: 'text-pink-500' },
-];
-
-export const FiverrHeroSection: React.FC<{ onOpenDemo?: () => void }> = () => {
+export const FiverrHeroSection: React.FC = () => {
   const { navigate } = useNavigation();
-
-  // Search input state
-  const [searchQuery, setSearchQuery] = useState('');
-  const [isSearchFocused, setIsSearchFocused] = useState(false);
-
-  // Background Video State
+  const reducedMotion = usePrefersReducedMotion();
+  const [taskText, setTaskText] = useState('');
+  const [isFocused, setIsFocused] = useState(false);
+  const [resumable] = useState(() => hasResumableDraft(loadAnonDraft()));
   const videoRef = useRef<HTMLVideoElement>(null);
-
-  // Dynamic Typewriter Effect for Input Placeholder
-  const [phraseIndex, setPhraseIndex] = useState(0);
-  const [typedText, setTypedText] = useState('');
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [typingSpeed, setTypingSpeed] = useState(70);
+  const startedTrackingRef = useRef(false);
 
   useEffect(() => {
-    const currentPhrase = TYPING_PHRASES[phraseIndex];
+    const v = videoRef.current;
+    if (!v) return;
+    if (reducedMotion) {
+      v.pause();
+    } else {
+      v.play().catch(() => undefined);
+    }
+  }, [reducedMotion]);
 
-    const timer = setTimeout(() => {
-      if (!isDeleting) {
-        // Typing forward
-        setTypedText(currentPhrase.substring(0, typedText.length + 1));
-        setTypingSpeed(65);
-
-        if (typedText.length + 1 >= currentPhrase.length) {
-          // Pause when complete
-          setTimeout(() => setIsDeleting(true), 2000);
-        }
-      } else {
-        // Backspacing
-        setTypedText(currentPhrase.substring(0, typedText.length - 1));
-        setTypingSpeed(35);
-
-        if (typedText.length - 1 <= 0) {
-          setIsDeleting(false);
-          setPhraseIndex((prev) => (prev + 1) % TYPING_PHRASES.length);
-        }
+  useEffect(() => {
+    const trimmed = taskText.trim();
+    if (!trimmed || startedTrackingRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (!startedTrackingRef.current && taskText.trim().length > 0) {
+        startedTrackingRef.current = true;
+        track('hero_input_started', { character_count_at_first_pause: taskText.trim().length });
       }
-    }, typingSpeed);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [taskText]);
 
-    return () => clearTimeout(timer);
-  }, [typedText, isDeleting, phraseIndex, typingSpeed]);
+  const canSubmit = taskText.trim().length > 0;
 
-  const handleSearchSubmit = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const queryParam = searchQuery.trim()
-      ? `?prompt=${encodeURIComponent(searchQuery.trim())}`
-      : '';
-    navigate(`/create${queryParam}`);
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit) return;
+    navigate('/create', { initialPrompt: taskText.trim() });
   };
 
-  const handleSelectSuggestion = (suggestion: SuggestionItem) => {
-    const queryParam = `?category=${encodeURIComponent(
-      suggestion.category
-    )}&prompt=${encodeURIComponent(suggestion.query)}`;
-    navigate(`/create${queryParam}`);
-  };
-
-  const handlePopularTagClick = (tag: (typeof POPULAR_TAGS)[0]) => {
-    const queryParam = `?category=${encodeURIComponent(tag.category)}`;
-    navigate(`/create${queryParam}`);
+  const handleCategoryClick = (slug: PrdCategorySlug) => {
+    navigate(`/create?category=${encodeURIComponent(slug)}`, { category: slug });
   };
 
   return (
-    <section className="relative w-full pt-1 sm:pt-2 pb-6 sm:pb-8 overflow-visible">
-      {/* ─────────────────────────────────────────────────────────────
-          1. Clean Hero Panoramic Video Container
-         ───────────────────────────────────────────────────────────── */}
-      <div className="w-full max-w-[1580px] mx-auto px-3 sm:px-6 lg:px-8">
-        <div className="relative rounded-2xl sm:rounded-[32px] overflow-hidden bg-slate-950 border border-slate-800/80 shadow-2xl shadow-slate-950/40 min-h-[460px] sm:min-h-[540px] lg:min-h-[580px] xl:min-h-[620px] flex flex-col justify-center py-7 sm:py-14 lg:py-18 px-4 sm:px-8 lg:px-12 text-white">
+    <section className="relative w-full pt-2 sm:pt-4 pb-6 sm:pb-8 overflow-visible">
+      <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8">
+        {resumable && (
+          <div className="mb-3 rounded-2xl bg-white dark:bg-[#14141A] border border-orange-200 dark:border-orange-900/60 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-800 dark:text-zinc-200">
+              <RotateCcw className="w-4 h-4 text-[#D95236] dark:text-[#FA795C] shrink-0" />
+              <span>You have an unfinished task. Continue where you left off?</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/create?resume=1')}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+            >
+              <span>Continue task</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
-          {/* Background Video Element (src/assets/backvideo.mp4) */}
+        <div className="relative rounded-2xl sm:rounded-[32px] overflow-hidden bg-slate-950 border border-slate-800/80 shadow-2xl shadow-slate-950/35 min-h-[440px] sm:min-h-[520px] flex flex-col justify-center py-8 sm:py-14 px-4 sm:px-8 lg:px-12 text-white">
           <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none select-none z-0">
             <video
               ref={videoRef}
               src={heroBackgroundVideo}
-              autoPlay
-              loop
+              poster="/hero-dashboard-card.png"
+              preload="metadata"
+              autoPlay={!reducedMotion}
+              loop={!reducedMotion}
               muted
               playsInline
-              className="w-full h-full object-cover scale-105 filter brightness-110 contrast-105"
+              aria-hidden="true"
+              className="w-full h-full object-cover scale-105 filter brightness-105 contrast-105"
             />
-            {/* Smooth Cinematic Gradient Overlays (Brightened) */}
-            <div className="absolute inset-0 bg-gradient-to-r from-[#07070A]/85 via-[#0A0A0F]/65 to-[#07070A]/35" />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#07070A]/70 via-transparent to-[#07070A]/20" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#07070A]/90 via-[#0A0A0F]/75 to-[#07070A]/45" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#07070A]/75 via-transparent to-[#07070A]/25" />
           </div>
 
-          {/* ─────────────────────────────────────────────────────────────
-              Tagline & Dynamic Typing Search Bar
-             ───────────────────────────────────────────────────────────── */}
           <div className="relative z-10 max-w-3xl text-left my-auto">
-
-            {/* Proportional, Refined Tagline */}
-            <h1 className="text-[22px] sm:text-3.5xl lg:text-[38px] xl:text-[42px] font-semibold text-white tracking-tight leading-tight sm:leading-[1.14]">
-              Assign any task. <br />
-              Done by vetted talent. <br />
-              <span className="bg-gradient-to-r from-[#FF758F] via-[#FA795C] to-[#F6CF57] bg-clip-text text-transparent font-bold">
-                Managed by your Coordinator.
+            <h1 className="text-3xl sm:text-4xl lg:text-[46px] font-extrabold text-white tracking-tight leading-[1.12]">
+              Assign any task.{' '}
+              <span className="bg-gradient-to-r from-[#FF758F] via-[#FA795C] to-[#F6CF57] bg-clip-text text-transparent">
+                We get it done.
               </span>
             </h1>
 
-            {/* ─────────────────────────────────────────────────────────
-                Fiverr-Style Search Bar with Dynamic Typing Effect (Compact on Mobile)
-               ───────────────────────────────────────────────────────── */}
-            <div className="mt-4 sm:mt-7 relative w-full max-w-2xl">
+            <p className="mt-3 text-sm sm:text-base text-slate-200 max-w-xl leading-relaxed">
+              Describe what you need in plain words. A Coordinator sets one fixed quote and manages vetted experts from start to finish. No account needed to start.
+            </p>
+
+            <div className="mt-5 sm:mt-7 w-full max-w-2xl">
               <form
-                onSubmit={handleSearchSubmit}
-                className={`relative flex items-center bg-white/95 dark:bg-[#121216]/95 backdrop-blur-2xl rounded-full border transition-all duration-200 shadow-xl ${isSearchFocused
-                  ? 'border-[#EE6B50] ring-3 sm:ring-4 ring-[#EE6B50]/25'
-                  : 'border-white/30 shadow-black/60'
-                  }`}
+                onSubmit={handleSubmit}
+                className={`flex flex-col sm:flex-row sm:items-center gap-2 bg-white dark:bg-[#121216] rounded-2xl sm:rounded-full p-2 border transition-all shadow-xl ${
+                  isFocused ? 'border-[#EE6B50] ring-4 ring-[#EE6B50]/25' : 'border-white/30'
+                }`}
               >
-                <div className="pl-3 sm:pl-4 flex items-center justify-center text-slate-500 shrink-0">
-                  <Search className="w-3.5 h-3.5 sm:w-4.5 sm:h-4.5" />
-                </div>
+                <label htmlFor="hero-task-input" className="sr-only">
+                  What do you need done?
+                </label>
+                <input
+                  id="hero-task-input"
+                  type="text"
+                  value={taskText}
+                  onChange={(e) => setTaskText(e.target.value)}
+                  onFocus={() => setIsFocused(true)}
+                  onBlur={() => setIsFocused(false)}
+                  maxLength={3000}
+                  placeholder="What do you need done?"
+                  className="flex-1 min-h-[44px] bg-transparent px-3.5 sm:px-4 text-sm sm:text-base text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-zinc-400 focus:outline-hidden"
+                />
 
-                <div className="relative flex-1 py-1.5 sm:py-3 px-1.5 sm:px-3 min-w-0 overflow-hidden">
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onFocus={() => setIsSearchFocused(true)}
-                    placeholder=""
-                    className="w-full bg-transparent text-xs sm:text-[15px] font-medium text-slate-900 dark:text-white focus:outline-hidden relative z-10 truncate"
-                  />
-
-                  {/* Dynamic Typing Effect Placeholder Display */}
-                  {!searchQuery && (
-                    <div className="absolute inset-y-0 left-1.5 sm:left-3 right-1.5 sm:right-3 flex items-center pointer-events-none text-xs sm:text-[15px] text-slate-400 select-none z-0 overflow-hidden pr-1">
-                      <span className="truncate">{typedText}</span>
-                      <span className="w-0.5 h-3 sm:h-4 bg-[#EE6B50] ml-0.5 animate-pulse shrink-0" />
-                    </div>
-                  )}
-                </div>
-
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    className="p-1 mr-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer shrink-0"
-                  >
-                    <X className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                  </button>
-                )}
-
-                <div className="pr-1 sm:pr-1.5 shrink-0">
-                  <button
-                    type="submit"
-                    className="bg-gradient-to-r from-[#FA795C] via-[#EE6B50] to-[#D95236] hover:brightness-110 active:scale-97 text-white font-semibold px-3 sm:px-5 py-1.5 sm:py-2.5 rounded-full text-[11px] sm:text-xs md:text-sm shadow-md shadow-[#EE6B50]/35 transition-all flex items-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer"
-                  >
-                    <span>Assign Work</span>
-                    <ArrowRight className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="submit"
+                  disabled={!canSubmit}
+                  className="min-h-[44px] px-5 py-2.5 rounded-xl sm:rounded-full bg-gradient-to-r from-[#FA795C] via-[#EE6B50] to-[#D95236] text-white font-semibold text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer hover:brightness-105 disabled:opacity-45 disabled:cursor-not-allowed transition-all"
+                >
+                  <span>Start task</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
               </form>
 
-              {/* ── Interactive Instant Suggestions Dropdown ── */}
-              {isSearchFocused && (
-                <>
-                  <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setIsSearchFocused(false)}
-                  />
-                  <div className="absolute top-full left-0 right-0 mt-2 bg-white dark:bg-[#121216] rounded-2xl border border-slate-200 dark:border-white/10 shadow-2xl z-40 p-2.5 sm:p-4 animate-fade-in backdrop-blur-2xl text-slate-900 dark:text-white">
-                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100 dark:border-white/10">
-                      <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 dark:text-zinc-500 uppercase tracking-wider">
-                        Quick Start Project Templates
-                      </span>
-                      <button
-                        onClick={() => setIsSearchFocused(false)}
-                        className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                      >
-                        Close
-                      </button>
-                    </div>
+              <p className="mt-2.5 text-xs text-slate-300">
+                No account needed to start. Answer a few questions and attach files before creating an account.
+              </p>
 
-                    <div className="space-y-1 sm:space-y-1.5 max-h-72 overflow-y-auto">
-                      {SEARCH_SUGGESTIONS.map((item, idx) => {
-                        const Icon = item.icon;
-                        return (
-                          <div
-                            key={idx}
-                            onClick={() => {
-                              setIsSearchFocused(false);
-                              handleSelectSuggestion(item);
-                            }}
-                            className="p-2 sm:p-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer transition-all flex items-center justify-between gap-3 group"
-                          >
-                            <div className="flex items-start gap-2.5 sm:gap-3 min-w-0">
-                              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-orange-50 dark:bg-zinc-800 text-[#EE6B50] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                                <Icon size={14} className="sm:w-4 sm:h-4" />
-                              </div>
-                              <div className="min-w-0 text-left">
-                                <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate group-hover:text-[#EE6B50] transition-colors">
-                                  {item.query}
-                                </p>
-                                <div className="flex items-center gap-1.5 sm:gap-2 mt-0.5 text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400">
-                                  <span className="text-slate-700 dark:text-slate-300 font-medium">
-                                    {item.category}
-                                  </span>
-                                  <span>•</span>
-                                  <span>{item.duration}</span>
-                                  <span>•</span>
-                                  <span className="font-semibold text-slate-900 dark:text-slate-200">
-                                    Fixed quote
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                              <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-600 bg-slate-100 dark:bg-zinc-800 px-2 py-1 rounded-md">
-                                <span className="w-4 h-4 rounded-full bg-orange-50 dark:bg-zinc-700 text-[#EE6B50] flex items-center justify-center shrink-0">
-                                  <ShieldCheck className="w-2.5 h-2.5" />
-                                </span>
-                                <span className="font-medium text-slate-700 dark:text-slate-300">
-                                  Coordinator
-                                </span>
-                              </div>
-                              <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {/* Popular / Trending Services Tags (Compact on Mobile) */}
-              <div className="mt-3.5 sm:mt-5 flex flex-wrap items-center gap-1.5 sm:gap-2 gap-y-1.5">
-                <span className="text-[11px] sm:text-xs font-semibold text-slate-300 mr-0.5">
-                  Popular:
-                </span>
-                {POPULAR_TAGS.map((tag, idx) => (
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-300 mr-1">Categories:</span>
+                {PRD_CATEGORIES.map((cat) => (
                   <button
-                    key={idx}
-                    onClick={() => handlePopularTagClick(tag)}
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full text-[10.5px] sm:text-xs font-medium bg-white/15 hover:bg-white/25 border border-white/20 text-white backdrop-blur-md transition-all cursor-pointer shadow-xs hover:border-white/40"
+                    key={cat.slug}
+                    type="button"
+                    onClick={() => handleCategoryClick(cat.slug)}
+                    className="min-h-[36px] px-3 py-1 rounded-full text-xs font-medium bg-white/15 hover:bg-white/25 border border-white/20 text-white transition-colors cursor-pointer"
                   >
-                    <span>{tag.label}</span>
+                    {cat.label}
                   </button>
                 ))}
               </div>
 
-              {/* Subtle Trust Indicators */}
-              <div className="mt-3.5 sm:mt-5 pt-3 sm:pt-4 border-t border-white/10 flex flex-wrap items-center gap-x-4 sm:gap-x-6 gap-y-1.5 text-[10.5px] sm:text-xs text-slate-300">
+              <div className="mt-5 pt-4 border-t border-white/15 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-200">
                 <span className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>A Coordinator runs your project</span>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>One fixed price before work starts</span>
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>One fixed price, agreed before work starts</span>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Supervised and quality-checked</span>
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Delivery date in your quote</span>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Three revisions included</span>
                 </span>
               </div>
             </div>
-
-          </div>
-        </div>
-      </div>
-
-      {/* ─────────────────────────────────────────────────────────────
-          2. Fiverr/Upwork Signature "Trusted By" Client Logo Cloud
-         ───────────────────────────────────────────────────────────── */}
-      <div className="mt-2.5 sm:mt-3.5 w-full max-w-[1400px] mx-auto px-4 sm:px-8">
-        <div className="pt-2 sm:pt-2.5 border-t border-slate-200/70 dark:border-white/10 text-center">
-          <p className="text-[11px] sm:text-xs font-bold text-slate-400 dark:text-zinc-500 tracking-wider uppercase mb-2.5">
-            Trusted by founders & engineering teams building next-gen products
-          </p>
-
-          <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-10 lg:gap-14 opacity-75 hover:opacity-100 transition-opacity">
-            {TRUSTED_COMPANIES.map((company, idx) => (
-              <div
-                key={idx}
-                className="flex items-center gap-2 group cursor-pointer"
-                title={`Used by teams at ${company.name}`}
-              >
-                <span className={`text-base sm:text-lg ${company.color} group-hover:scale-110 transition-transform`}>
-                  {company.icon}
-                </span>
-                <span className="text-sm sm:text-base font-semibold text-slate-700 dark:text-slate-300 tracking-tight group-hover:text-slate-950 dark:group-hover:text-white transition-colors">
-                  {company.name}
-                </span>
-              </div>
-            ))}
           </div>
         </div>
       </div>

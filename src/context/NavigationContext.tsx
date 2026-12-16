@@ -1,26 +1,26 @@
 /* Clean HTML5 Pathname Router for AssignX (No # signs) */
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { prefersReducedMotion } from '../lib/motion';
+import { getDeviceKind, track } from '../lib/analytics';
 
 export interface RouteInfo {
-  path: string; // e.g., '/', '/landing', '/dashboard', '/work', '/work/proj-1', '/create', etc.
+  path: string;
   params: Record<string, string>;
   query: Record<string, string>;
 }
 
 interface NavigationContextType {
   currentRoute: RouteInfo;
-  navigate: (route: string) => void;
+  routeState: Record<string, unknown> | null;
+  navigate: (route: string, state?: Record<string, unknown> | null) => void;
   goBack: () => void;
 }
 
 const NavigationContext = createContext<NavigationContextType | undefined>(undefined);
 
 function parsePath(pathname: string, search: string = window.location.search): RouteInfo {
-  // Normalize pathname
   let clean = pathname.trim();
-  if (!clean || clean === '') {
-    clean = '/';
-  }
+  if (!clean) clean = '/';
 
   const query: Record<string, string> = {};
   if (search) {
@@ -32,6 +32,10 @@ function parsePath(pathname: string, search: string = window.location.search): R
   const segments = clean.split('/').filter(Boolean);
   const params: Record<string, string> = {};
 
+  if (segments[0] === 'work' && segments[1] === 'new') {
+    return { path: '/work/new', params, query };
+  }
+
   if (segments[0] === 'work' && segments[1]) {
     params.projectId = segments[1];
     if (segments[2]) {
@@ -41,54 +45,60 @@ function parsePath(pathname: string, search: string = window.location.search): R
     params.requestId = segments[1];
   }
 
-  // If root or empty, path is '/'
   const path = segments.length === 0 ? '/' : '/' + segments[0];
 
   return {
     path,
     params,
-    query
+    query,
   };
 }
 
 export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [routeState, setRouteState] = useState<Record<string, unknown> | null>(null);
   const [currentRoute, setCurrentRoute] = useState<RouteInfo>(() => {
-    // If there was a legacy hash, strip it and normalize
     if (window.location.hash) {
       const cleanFromHash = window.location.hash.replace(/^#\/?/, '');
       if (cleanFromHash && cleanFromHash !== 'landing' && cleanFromHash !== 'dashboard') {
         window.history.replaceState({}, '', '/' + cleanFromHash);
         return parsePath('/' + cleanFromHash);
-      } else {
-        window.history.replaceState({}, '', '/');
-        return parsePath('/');
       }
+      window.history.replaceState({}, '', '/');
+      return parsePath('/');
     }
     return parsePath(window.location.pathname);
   });
 
   useEffect(() => {
-    // Clean up any stray hash immediately
     if (window.location.hash) {
       window.history.replaceState({}, '', window.location.pathname || '/');
     }
 
     const handlePopState = () => {
+      setRouteState(null);
       setCurrentRoute(parsePath(window.location.pathname));
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const navigate = (route: string) => {
+  useEffect(() => {
+    track('page_viewed', {
+      path: currentRoute.path,
+      referrer: typeof document !== 'undefined' ? document.referrer : '',
+      device: getDeviceKind(),
+    });
+  }, [currentRoute.path]);
+
+  const navigate = (route: string, state: Record<string, unknown> | null = null) => {
     const cleanRoute = route.startsWith('/') ? route : `/${route}`;
     window.history.pushState({}, '', cleanRoute);
-    // Split off the query: parsePath expects a bare pathname.
     const url = new URL(cleanRoute, window.location.origin);
+    setRouteState(state);
     setCurrentRoute(parsePath(url.pathname, url.search));
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   };
 
   const goBack = () => {
@@ -96,7 +106,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   return (
-    <NavigationContext.Provider value={{ currentRoute, navigate, goBack }}>
+    <NavigationContext.Provider value={{ currentRoute, routeState, navigate, goBack }}>
       {children}
     </NavigationContext.Provider>
   );
@@ -110,4 +120,3 @@ export const useNavigation = () => {
   }
   return context;
 };
-

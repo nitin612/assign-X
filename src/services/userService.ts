@@ -1,9 +1,11 @@
-/* Profile and account settings. Saved payment methods were removed: Razorpay checkout handles cards. */
+/* Profile, notification preferences, sessions, and account deletion. Saved payment methods are not used (Razorpay handles card data). */
 import type { UserProfile } from '../types';
 import { apiClient } from './apiClient';
 import { mapUser } from './mappers';
 import type {
   ApiCompany,
+  ApiCreditsSummary,
+  ApiLoginHistoryItem,
   ApiNotificationPreferences,
   ApiSession,
   ApiUser,
@@ -23,10 +25,6 @@ export const userService = {
   async updatePersonalInfo(payload: PersonalInfoPayload): Promise<UserProfile> {
     const res = await apiClient.put<{ user: ApiUser }>('/users/me/personal-info', payload);
     return mapUser(res.user);
-  },
-
-  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
-    await apiClient.put('/users/me/password', { currentPassword, newPassword });
   },
 
   async getCompany(): Promise<ApiCompany> {
@@ -53,5 +51,18 @@ export const userService = {
   async updateNotificationPreferences(payload: Partial<ApiNotificationPreferences>): Promise<ApiNotificationPreferences> {
     const res = await apiClient.put<{ preferences: ApiNotificationPreferences }>('/users/me/notification-preferences', payload);
     return res.preferences;
+  },
+
+  async getLoginHistory(): Promise<ApiLoginHistoryItem[]> {
+    const res = await apiClient.get<ApiLoginHistoryItem[]>('/users/me/login-history');
+    return Array.isArray(res) ? res : [];
+  },
+
+  async deleteAccount(): Promise<void> {
+    await apiClient.delete('/users/me');
+  },
+
+  async getCredits(): Promise<ApiCreditsSummary> {
+    return apiClient.get<ApiCreditsSummary>('/credits');
   },
 };

@@ -6,7 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:demo": "tsc -b && vite build --mode demo",
+    "typecheck": "tsc -b --noEmit",
     "lint": "eslint .",
+    "check:copy": "node scripts/copy-guard.mjs",
+    "check:rest-build": "node scripts/rest-build-check.mjs",
+    "test": "vitest run",
+    "verify": "npm run typecheck && npm run lint && npm run check:copy && npm test && npm run build",
     "preview": "vite preview"
   },
   "dependencies": {

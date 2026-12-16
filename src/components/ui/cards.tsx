@@ -48,16 +48,10 @@ const defaultSpring: SpringConfig = {
   bounce: 0.25,
 };
 
-export const controls = {
-  spring: defaultSpring,
-  activeScale: [1.15, 1, 1.6, 0.01],
-  cardSpacing: [175, 40, 320, 5],
-};
-
 /* ─────────────────────────────────────────────────────────────────
    AssignX Dashboard Cards (Full Desktop Size + Smooth Mobile Arch)
    ───────────────────────────────────────────────────────────────── */
-export const assignXCards: Card[] = [
+const assignXCards: Card[] = [
   {
     title: "Daily Task Calendar",
     description:
@@ -229,9 +223,9 @@ export const assignXCards: Card[] = [
           <div className="flex items-center justify-between mb-1 sm:mb-2 pb-1 sm:pb-1.5 border-b border-white/15">
             <div className="flex items-center gap-1 text-[8px] sm:text-[10px] font-semibold text-purple-200">
               <ShieldCheck className="w-2.5 sm:w-3 h-2.5 sm:h-3 text-purple-300" />
-              <span>Your Team</span>
+              <span>Assigned Experts</span>
             </div>
-            <span className="text-[7.5px] sm:text-[9.5px] font-bold text-yellow-300">★ 4.9 Rating</span>
+            <span className="text-[7.5px] sm:text-[9.5px] font-semibold text-emerald-300">Managed</span>
           </div>
 
           <div className="space-y-1 sm:space-y-2">
@@ -239,7 +233,7 @@ export const assignXCards: Card[] = [
               <div className="flex items-center gap-1.5 sm:gap-2">
                 <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-white/20 text-[7px] sm:text-[9px] font-bold flex items-center justify-center" aria-hidden="true">W</span>
                 <div>
-                  <p className="text-[8px] sm:text-[10px] font-medium leading-tight">Web Expert</p>
+                  <p className="text-[8px] sm:text-[10px] font-medium leading-tight">Development Expert</p>
                   <p className="text-[6.5px] sm:text-[8px] text-white/60">Checked by Coordinator</p>
                 </div>
               </div>
@@ -248,9 +242,9 @@ export const assignXCards: Card[] = [
 
             <div className="flex items-center justify-between bg-white/10 p-1 sm:p-1.5 rounded-lg">
               <div className="flex items-center gap-1.5 sm:gap-2">
-                <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-white/20 text-[7px] sm:text-[9px] font-bold flex items-center justify-center" aria-hidden="true">B</span>
+                <span className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-white/20 text-[7px] sm:text-[9px] font-bold flex items-center justify-center" aria-hidden="true">D</span>
                 <div>
-                  <p className="text-[8px] sm:text-[10px] font-medium leading-tight">Backend Expert</p>
+                  <p className="text-[8px] sm:text-[10px] font-medium leading-tight">Design Expert</p>
                   <p className="text-[6.5px] sm:text-[8px] text-white/60">Checked by Coordinator</p>
                 </div>
               </div>
@@ -313,87 +307,6 @@ export const assignXCards: Card[] = [
       y: -10,
       x: 720,
       rotate: -4,
-      zIndex: 6,
-    },
-  },
-];
-
-/* ─────────────────────────────────────────────────────────────────
-   Original Aceternity Demo Cards (For generic preview / fallback)
-   ───────────────────────────────────────────────────────────────── */
-export const defaultCards: Card[] = [
-  {
-    title: "Working Knowledge",
-    description:
-      "You have a basic understanding of the topic and can apply it to simple situations.",
-    skeleton: (
-      <div className="h-44 sm:h-52 w-full rounded-xl bg-gradient-to-r from-orange-600 to-orange-600/40"></div>
-    ),
-    className: "bg-orange-500 [&_h2]:text-white",
-    config: {
-      y: -20,
-      x: 0,
-      rotate: -15,
-      zIndex: 2,
-    },
-  },
-  {
-    title: "Practical Demonstration",
-    description:
-      "You can demonstrate the concept in practice with real-world examples.",
-    skeleton: (
-      <div className="h-44 sm:h-52 w-full rounded-xl bg-gradient-to-r from-neutral-300 to-neutral-400/40"></div>
-    ),
-    className: "bg-stone-200 [&_p]:text-black text-slate-900",
-    config: {
-      y: 20,
-      x: 180,
-      rotate: 8,
-      zIndex: 3,
-    },
-  },
-  {
-    title: "Collaborate with AI",
-    description:
-      "You can effectively work alongside AI tools to enhance your workflow.",
-    skeleton: (
-      <div className="h-44 sm:h-52 w-full rounded-xl bg-gradient-to-r from-blue-600 to-blue-600/40"></div>
-    ),
-    className: "bg-blue-500 [&_h2]:text-white",
-    config: {
-      y: -80,
-      x: 360,
-      rotate: -5,
-      zIndex: 4,
-    },
-  },
-  {
-    title: "Means & Methods",
-    description:
-      "You understand the various approaches and techniques available.",
-    skeleton: (
-      <div className="h-44 sm:h-52 w-full rounded-xl bg-gradient-to-r from-purple-600 to-purple-600/40"></div>
-    ),
-    className: "bg-purple-500 [&_h2]:text-white",
-    config: {
-      y: 20,
-      x: 540,
-      rotate: 12,
-      zIndex: 5,
-    },
-  },
-  {
-    title: "Interface Kit",
-    description:
-      "You have the tools and components needed to build interfaces.",
-    skeleton: (
-      <div className="h-44 sm:h-52 w-full rounded-xl bg-gradient-to-r from-neutral-950 to-neutral-950/40"></div>
-    ),
-    className: "bg-neutral-900 [&_h2]:text-white",
-    config: {
-      y: 20,
-      x: 720,
-      rotate: -5,
       zIndex: 6,
     },
   },

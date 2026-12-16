@@ -1,17 +1,19 @@
-/* AssignX client app types. These follow the backend contract; see services/types.ts for the wire shapes. */
+/* AssignX client app types. Mapped from backend wire shapes in services/mappers.ts. */
 
-import type { ApiProjectStatus, ApiWorkCategory } from '../services/types';
-import type { Budget } from '../lib/budget';
+import type { ApiProjectStatus, ApiWorkCategory, PrdProjectStatus } from '../services/types';
+import type { PrdCategorySlug, UrgencyTier } from '../config/prdCategories';
 
-/** Backend enum values. Labels come from GET /work/categories, with a local fallback. */
+/** Backend enum values. Translated from/to PRD slugs at the API layer. */
 export type WorkCategory = ApiWorkCategory;
 
-/** Backend enum values. UNDER_REVIEW means the request is waiting for a quote. */
+/** Backend enum values. Mapped to PRD statuses in mappers.ts. */
 export type ProjectStatus = ApiProjectStatus;
 
 export interface Category {
   value: WorkCategory;
+  slug: PrdCategorySlug;
   label: string;
+  expertLabel: string;
   description: string;
   icon: string;
   color: string;
@@ -37,6 +39,7 @@ export interface Quote {
   price: Money;
   expiresAt?: string;
   note?: string;
+  deliveryDurationHours?: number;
 }
 
 export interface Project {
@@ -44,21 +47,38 @@ export interface Project {
   projectCode: string;
   title: string;
   category: WorkCategory;
+  prdCategory: PrdCategorySlug;
   status: ProjectStatus;
+  prdStatus: PrdProjectStatus | 'DRAFT' | (string & {});
   outcomeDescription: string;
   detailedDescription?: string;
+  categoryAnswers?: Record<string, unknown>;
   requiredFeatures: string[];
   referenceLinks: string[];
   preferredTech?: string;
   additionalNotes?: string;
+  urgency?: UrgencyTier;
   timelineType?: 'asap' | 'deadline' | 'flexible';
   deadlineDate?: string;
+  deadlineUtc?: string;
   deadlineText?: string;
   attachments: ProjectAttachment[];
-  /** What the client said they can pay. Amounts in paise. Undefined if none was given. */
-  budget?: Budget;
   /** Present only once AssignX has quoted. Clients only ever see the total. */
   quote?: Quote;
+  creditsAppliedInr?: number;
+  invoiceNumber?: string;
+  progressPercent?: number;
+  progressLabel?: string;
+  progressUpdatedAt?: string;
+  flagCount: number;
+  revisionCount: number;
+  unreadCount: number;
+  paidAt?: string;
+  deliveredAt?: string;
+  approvedAt?: string;
+  cancelledAt?: string;
+  cancellationReason?: string;
+  refundStatus?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -78,7 +98,7 @@ export interface ChatMessage {
   id: string;
   projectId: string;
   kind: 'message' | 'system';
-  /** "You", "Coordinator", "Design Expert", "AssignX". Never a person's name. */
+  /** "You", "Coordinator", "Design Expert", "Support", "AssignX". Never a person's name. */
   senderLabel: string;
   senderRole: 'client' | 'coordinator' | 'expert' | 'support' | 'system';
   isOwn: boolean;
@@ -99,11 +119,12 @@ export interface UserProfile {
   firstName?: string;
   lastName?: string;
   phoneE164?: string;
+  dateOfBirth?: string;
+  segment?: 'individual' | 'business' | 'agency' | 'other';
+  businessName?: string;
+  gstin?: string;
   avatarUrl?: string;
-  designation?: string;
-  department?: string;
   timezone?: string;
-  twoFactorEnabled: boolean;
   createdAt?: string;
 }
 
@@ -125,6 +146,7 @@ export type TicketStatus = 'Open' | 'Under Investigation' | 'Resolved';
 
 export interface SupportTicket {
   id: string;
+  reference?: string;
   subject: string;
   projectId?: string;
   projectTitle?: string;
@@ -140,13 +162,16 @@ export interface SupportTicket {
 export interface NewWorkRequest {
   outcomeDescription: string;
   category: WorkCategory;
+  prdCategory?: PrdCategorySlug;
   title: string;
   detailedDescription: string;
+  categoryAnswers?: Record<string, unknown>;
   requiredFeatures: string[];
   referenceLinks: string[];
   attachments: ProjectAttachment[];
   preferredTech?: string;
   additionalNotes?: string;
+  urgency?: UrgencyTier;
   timelineType: 'asap' | 'deadline' | 'flexible';
   deadlineDate?: string;
 }

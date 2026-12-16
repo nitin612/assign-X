@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../types';
 import { CHAT_LIMITS, chatService, errorMessage, newClientMessageId, subscribeToProjectChat, type ChatMeta, type MessagePage } from '../services';
+import { validateNewAttachments } from '../lib/attachments';
 
 type LoadState = 'loading' | 'ready' | 'error';
 
@@ -150,8 +151,8 @@ export function useProjectChat(projectId: string | null) {
       if (!text) return 'Write a message.';
       if (text.length > CHAT_LIMITS.maxBodyLength) return `Messages can be up to ${CHAT_LIMITS.maxBodyLength} characters.`;
       if (files.length > CHAT_LIMITS.maxAttachments) return `You can attach up to ${CHAT_LIMITS.maxAttachments} files.`;
-      const big = files.find((f) => f.size > CHAT_LIMITS.maxAttachmentBytes);
-      if (big) return `${big.name} is larger than 50 MB.`;
+      const { accepted, error: fileErr } = validateNewAttachments(files, 0, 0);
+      if (fileErr || accepted.length !== files.length) return fileErr ?? 'One or more attached files are not allowed.';
 
       const clientMessageId = newClientMessageId();
       pending.current.set(clientMessageId, { body: text, files, attachmentIds: [] });

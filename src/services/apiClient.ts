@@ -1,11 +1,10 @@
 /* AssignX API client: one typed fetch wrapper for every backend call. */
+import { env } from '../lib/env';
 
-const DEFAULT_BASE_URL = 'http://localhost:3000/api/v1';
-
-export const API_BASE_URL: string = (import.meta.env.VITE_API_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, '');
+export const API_BASE_URL: string = env.apiBaseUrl;
 
 /** Origin of the API (scheme + host + port), used for Socket.IO. */
-export const API_ORIGIN: string = new URL(API_BASE_URL).origin;
+export const API_ORIGIN: string = env.socketOrigin;
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
@@ -19,6 +18,7 @@ export type ApiErrorKind =
   | 'unauthorized'
   | 'forbidden'
   | 'not_found'
+  | 'conflict'
   | 'validation'
   | 'rate_limited'
   | 'server'
@@ -30,13 +30,21 @@ export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   /** Every server message, already split, for showing field errors under a form. */
   readonly messages: string[];
+  readonly retryAfterSeconds?: number;
 
-  constructor(message: string, status: number, kind: ApiErrorKind, messages: string[] = []) {
+  constructor(
+    message: string,
+    status: number,
+    kind: ApiErrorKind,
+    messages: string[] = [],
+    retryAfterSeconds?: number,
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.kind = kind;
     this.messages = messages.length ? messages : [message];
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 
   /** The route does not exist on the server yet (a missing feature, not a missing record). */
@@ -50,7 +58,7 @@ const COPY = {
   timeout: 'This is taking too long. Please try again.',
   notConnected: 'This part of AssignX is not connected yet.',
   unauthorized: 'Your session has ended. Please sign in again.',
-  forbidden: "You don't have access to this.",
+  forbidden: "We couldn't find that.",
   notFound: "We couldn't find that.",
   rateLimited: 'Too many attempts. Please wait a minute and try again.',
   server: 'Something went wrong on our side. Please try again.',
@@ -58,9 +66,14 @@ const COPY = {
   generic: 'Something went wrong. Please try again.',
 };
 
-/** Turns a NestJS message ("property x should not exist", "email must be an email") into plain copy. */
+/** Turns a NestJS message ("property x should not exist", "email must be an email") into plain copy without paths or IDs. */
 const tidy = (m: string): string => {
-  const s = m.trim().replace(/\s+/g, ' ');
+  const s = m
+    .replace(/\/api\/v\d+\/\S+/gi, '')
+    .replace(/\bat\s+\S+\s+\([^)]+\)/g, '')
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')
+    .trim()
+    .replace(/\s+/g, ' ');
   if (!s) return s;
   return s.charAt(0).toUpperCase() + s.slice(1).replace(/[.\s]+$/, '');
 };
@@ -74,7 +87,7 @@ interface NestErrorBody {
 const isNestError = (v: unknown): v is NestErrorBody =>
   typeof v === 'object' && v !== null && ('message' in v || 'statusCode' in v);
 
-export function toApiError(status: number, body: unknown): ApiError {
+export function toApiError(status: number, body: unknown, retryAfterSeconds?: number): ApiError {
   const raw: string[] = isNestError(body)
     ? Array.isArray(body.message)
       ? body.message
@@ -95,11 +108,18 @@ export function toApiError(status: number, body: unknown): ApiError {
     case 401:
       return new ApiError(joined || COPY.unauthorized, status, 'unauthorized', messages);
     case 403:
-      return new ApiError(joined || COPY.forbidden, status, 'forbidden', messages);
+      return new ApiError(COPY.forbidden, status, 'forbidden');
     case 404:
-      return new ApiError(joined || COPY.notFound, status, 'not_found', messages);
-    case 429:
-      return new ApiError(COPY.rateLimited, status, 'rate_limited', messages);
+      return new ApiError(COPY.notFound, status, 'not_found');
+    case 409:
+      return new ApiError(joined || COPY.generic, status, 'conflict', messages);
+    case 429: {
+      const waitCopy =
+        typeof retryAfterSeconds === 'number' && retryAfterSeconds > 0
+          ? `Too many attempts. Please wait ${retryAfterSeconds} seconds and try again.`
+          : COPY.rateLimited;
+      return new ApiError(waitCopy, status, 'rate_limited', messages, retryAfterSeconds);
+    }
     case 501:
       return new ApiError(joined || COPY.unavailable, status, 'unavailable', messages);
     default:
@@ -116,56 +136,68 @@ export function errorMessage(err: unknown, fallback = COPY.generic): string {
 
 /* ---------------- Token storage ---------------- */
 
-const ACCESS_KEY = 'assignx.access';
 const REFRESH_KEY = 'assignx.refresh';
-const LEGACY_KEYS = ['assignx_access_token', 'assignx_refresh_token', 'assignx_logged_in', 'assignx_current_user'];
 
-/**
- * Tokens live in sessionStorage so they end with the tab. The backend plans HTTP-only cookies
- * (AUTH-003); when that lands this store goes away.
- */
-export const tokenStore = {
-  get access(): string | null {
-    return safeGet(ACCESS_KEY);
-  },
-  get refresh(): string | null {
-    return safeGet(REFRESH_KEY);
-  },
-  set(tokens: { accessToken?: string | null; refreshToken?: string | null }): void {
-    if (tokens.accessToken) safeSet(ACCESS_KEY, tokens.accessToken);
-    if (tokens.refreshToken) safeSet(REFRESH_KEY, tokens.refreshToken);
-  },
-  clear(): void {
-    safeRemove(ACCESS_KEY);
-    safeRemove(REFRESH_KEY);
-  },
-};
+const LEGACY_KEYS = [
+  'assignx.access',
+  'assignx_access_token',
+  'assignx_refresh_token',
+  'assignx_logged_in',
+  'assignx_current_user',
+];
 
-function safeGet(key: string): string | null {
+let memoryAccessToken: string | null = null;
+
+function readRefreshToken(): string | null {
   try {
-    return sessionStorage.getItem(key);
+    return sessionStorage.getItem(REFRESH_KEY);
   } catch {
     return null;
   }
 }
-function safeSet(key: string, value: string): void {
+
+function writeRefreshToken(token: string | null): void {
   try {
-    sessionStorage.setItem(key, value);
-  } catch {
-    /* storage unavailable: the session lasts for this page only */
-  }
-}
-function safeRemove(key: string): void {
-  try {
-    sessionStorage.removeItem(key);
+    if (token) sessionStorage.setItem(REFRESH_KEY, token);
+    else sessionStorage.removeItem(REFRESH_KEY);
   } catch {
     /* ignore */
   }
 }
 
-// One-time cleanup: older builds kept tokens and the profile in localStorage.
+export function readCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+/**
+ * Access token stays strictly in memory; refresh token uses sessionStorage at most
+ * until HTTP-only cookies are enabled on the backend (NFR-011).
+ */
+export const tokenStore = {
+  get access(): string | null {
+    return memoryAccessToken;
+  },
+  get refresh(): string | null {
+    return readRefreshToken();
+  },
+  set(tokens: { accessToken?: string | null; refreshToken?: string | null }): void {
+    if (tokens.accessToken) memoryAccessToken = tokens.accessToken;
+    if (tokens.refreshToken) writeRefreshToken(tokens.refreshToken);
+  },
+  clear(): void {
+    memoryAccessToken = null;
+    writeRefreshToken(null);
+  },
+};
+
+// One-time cleanup: older builds kept access tokens in localStorage or sessionStorage.
 try {
-  LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
+  LEGACY_KEYS.forEach((k) => {
+    localStorage.removeItem(k);
+    sessionStorage.removeItem(k);
+  });
 } catch {
   /* ignore */
 }
@@ -210,25 +242,35 @@ class ApiClient {
   }
 
   private async doRefresh(): Promise<string | null> {
-    const refreshToken = tokenStore.refresh;
-    if (!refreshToken) {
+    if (!API_BASE_URL) {
       this.expireSession();
       return null;
     }
+    const refreshToken = tokenStore.refresh;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const csrf = readCsrfToken();
+    if (csrf) headers['X-CSRF-Token'] = csrf;
     try {
       const res = await this.fetchWithTimeout(`${API_BASE_URL}/auth/refresh`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken }),
+        headers,
+        body: JSON.stringify(refreshToken ? { refreshToken } : {}),
       }, DEFAULT_TIMEOUT_MS);
       if (!res.ok) {
         if (res.status === 401 || res.status === 400) this.expireSession();
         return null;
       }
-      const data = (await res.json()) as { accessToken?: string; refreshToken?: string };
-      if (!data.accessToken) return null;
+      const text = await res.text().catch(() => '');
+      let data: { accessToken?: string; refreshToken?: string } = {};
+      if (text) {
+        try {
+          data = JSON.parse(text) as { accessToken?: string; refreshToken?: string };
+        } catch {
+          /* cookie-only refresh may return empty body */
+        }
+      }
       tokenStore.set(data);
-      return data.accessToken;
+      return data.accessToken ?? 'cookie';
     } catch {
       return null;
     }
@@ -245,7 +287,7 @@ class ApiClient {
     const onOuterAbort = () => controller.abort(outer?.reason);
     outer?.addEventListener('abort', onOuterAbort);
     try {
-      return await fetch(url, { ...init, signal: controller.signal });
+      return await fetch(url, { ...init, credentials: 'include', signal: controller.signal });
     } catch (err) {
       if (outer?.aborted) throw err;
       if (controller.signal.aborted) throw new ApiError(COPY.timeout, 0, 'timeout');
@@ -261,17 +303,24 @@ class ApiClient {
   }
 
   private async send(method: Method, path: string, body: BodyInit | undefined, isJson: boolean, opts: RequestOptions, isRetry = false): Promise<Response> {
+    if (!API_BASE_URL) {
+      throw new ApiError(COPY.unavailable, 0, 'unavailable');
+    }
     const headers: Record<string, string> = { Accept: 'application/json', ...(opts.headers || {}) };
     if (isJson) headers['Content-Type'] = 'application/json';
+    if (method !== 'GET') {
+      const csrf = readCsrfToken();
+      if (csrf) headers['X-CSRF-Token'] = csrf;
+    }
     const useAuth = opts.auth !== false;
     const token = useAuth ? tokenStore.access : null;
-    if (token) headers.Authorization = `Bearer ${token}`;
+    if (token && token !== 'cookie') headers.Authorization = `Bearer ${token}`;
 
     const timeout = opts.timeoutMs ?? (body instanceof FormData ? UPLOAD_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
     const res = await this.fetchWithTimeout(this.url(path), { method, headers, body }, timeout, opts.signal);
 
     if (res.status === 401 && useAuth && !isRetry && !NO_REFRESH_PATHS.some((p) => path.startsWith(p))) {
-      // A rejected refresh token ends the session inside doRefresh; a network failure does not.
+      // A rejected refresh ends the session inside doRefresh; a network failure does not.
       const fresh = await this.refreshAccessToken();
       if (fresh) return this.send(method, path, body, isJson, opts, true);
     }
@@ -288,7 +337,11 @@ class ApiClient {
         data = text;
       }
     }
-    if (!res.ok) throw toApiError(res.status, data);
+    if (!res.ok) {
+      const retryHeader = res.headers.get('Retry-After');
+      const parsedRetry = retryHeader ? Number.parseInt(retryHeader, 10) : NaN;
+      throw toApiError(res.status, data, Number.isFinite(parsedRetry) ? parsedRetry : undefined);
+    }
     return data as T;
   }
 
@@ -333,7 +386,9 @@ class ApiClient {
       } catch {
         /* not JSON */
       }
-      throw toApiError(res.status, data);
+      const retryHeader = res.headers.get('Retry-After');
+      const parsedRetry = retryHeader ? Number.parseInt(retryHeader, 10) : NaN;
+      throw toApiError(res.status, data, Number.isFinite(parsedRetry) ? parsedRetry : undefined);
     }
     return res.blob();
   }

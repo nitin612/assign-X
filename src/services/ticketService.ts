@@ -2,7 +2,7 @@
 import type { SupportTicket } from '../types';
 import { apiClient } from './apiClient';
 import { mapTicket } from './mappers';
-import type { ApiTicket, CreateTicketPayload } from './types';
+import type { ApiPublicContactPayload, ApiTicket, CreateTicketPayload } from './types';
 
 /** Same limits the backend enforces, checked before sending. */
 export const TICKET_LIMITS = { subjectMin: 5, descriptionMin: 10 } as const;
@@ -16,6 +16,10 @@ export const ticketService = {
   async create(payload: CreateTicketPayload): Promise<SupportTicket> {
     const res = await apiClient.post<{ ticket: ApiTicket }>('/tickets', payload);
     return mapTicket(res.ticket);
+  },
+
+  async submitPublicContact(payload: ApiPublicContactPayload): Promise<{ reference: string }> {
+    return apiClient.post<{ reference: string }>('/contact', payload, { auth: false });
   },
 
   async get(id: string): Promise<SupportTicket> {
