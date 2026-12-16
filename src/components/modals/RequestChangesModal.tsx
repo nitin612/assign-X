@@ -1,208 +1,186 @@
-/* Request changes on a delivery. There is no revisions API yet (BACKEND-GAPS 3.6), so the request
-   goes to the project chat, with any markups attached, where the Coordinator picks it up. */
-import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Loader2, Paperclip, UploadCloud, X } from 'lucide-react';
+/* Request a revision (PRD 9.4: min 20 chars, optional file, 3 free then quoted separately). */
+import React, { useRef, useState } from 'react';
+import { Loader2, Paperclip, UploadCloud, X } from 'lucide-react';
 import type { Project } from '../../types';
-import { CHAT_LIMITS, chatService, errorMessage, formatBytes, newClientMessageId } from '../../services';
+import { ApiError, chatService, errorMessage, formatBytes, workService } from '../../services';
+import { ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, validateNewAttachments } from '../../lib/attachments';
+import { Dialog } from '../common/Dialog';
+import { track } from '../../lib/analytics';
 
 interface RequestChangesModalProps {
   project: Project;
   isOpen: boolean;
   onClose: () => void;
-  /** Called after the request was posted to the chat. */
-  onSent?: () => void;
+  onSubmitted?: (updated: Project) => void;
 }
 
-const MAX_FILES = 5;
+const MIN_FEEDBACK_CHARS = 20;
 
-export const RequestChangesModal: React.FC<RequestChangesModalProps> = ({ project, isOpen, onClose, onSent }) => {
+export const RequestChangesModal: React.FC<RequestChangesModalProps> = ({
+  project,
+  isOpen,
+  onClose,
+  onSubmitted,
+}) => {
   const [feedback, setFeedback] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notConnected, setNotConnected] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  // One id per attempt, so a retry after a network error does not post the request twice.
-  const attemptId = useRef(newClientMessageId());
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose();
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [isOpen, busy, onClose]);
-
-  if (!isOpen) return null;
-
-  const prefix = 'Change request:\n';
-  const tooLong = prefix.length + feedback.trim().length > CHAT_LIMITS.maxBodyLength;
+  const freeRemaining = Math.max(0, 3 - project.revisionCount);
+  const beyondFree = project.revisionCount >= 3;
+  const trimmedLen = feedback.trim().length;
 
   const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);
     if (fileRef.current) fileRef.current.value = '';
-    if (files.length + picked.length > MAX_FILES) return setError(`You can attach up to ${MAX_FILES} files.`);
-    const big = picked.find((f) => f.size > CHAT_LIMITS.maxAttachmentBytes);
-    if (big) return setError(`${big.name} is larger than ${formatBytes(CHAT_LIMITS.maxAttachmentBytes)}.`);
-    setError(null);
-    setFiles((prev) => [...prev, ...picked]);
+    const existingBytes = files.reduce((s, f) => s + f.size, 0);
+    const { accepted, error: fileErr } = validateNewAttachments(picked, files.length, existingBytes);
+    setError(fileErr);
+    if (accepted.length) setFiles((prev) => [...prev, ...accepted]);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!feedback.trim() || tooLong || busy) return;
-    setBusy(true);
+    if (busy) return;
     setError(null);
+    setNotConnected(false);
+
+    if (trimmedLen < MIN_FEEDBACK_CHARS) {
+      setError(`Please describe what needs to change in at least ${MIN_FEEDBACK_CHARS} characters.`);
+      return;
+    }
+
+    setBusy(true);
     try {
-      const ids: string[] = [];
-      for (const f of files) ids.push((await chatService.uploadAttachment(project.id, f)).id);
-      await chatService.sendMessage(project.id, prefix + feedback.trim(), attemptId.current, ids);
-      attemptId.current = newClientMessageId();
+      const attachmentIds: string[] = [];
+      for (const f of files) {
+        attachmentIds.push((await chatService.uploadAttachment(project.id, f)).id);
+      }
+      const updated = await workService.requestRevision(project.id, feedback.trim(), attachmentIds);
+      track('revision_requested', { revision_number: project.revisionCount + 1 });
       setFeedback('');
       setFiles([]);
-      onSent?.();
+      onSubmitted?.(updated);
       onClose();
     } catch (err) {
-      setError(errorMessage(err, 'Could not send your change request. Please try again.'));
+      if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
+        setNotConnected(true);
+      } else {
+        setError(errorMessage(err, 'Could not send your revision request. Please try again.'));
+      }
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
-      <div className="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="rc-title" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div>
-            <h3 className="modal-title" id="rc-title">
-              Request changes
-            </h3>
-            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>On: {project.title}</p>
-          </div>
-          <button className="modal-close-btn" onClick={onClose} disabled={busy} aria-label="Close">
-            <X size={18} />
-          </button>
+    <Dialog open={isOpen} onClose={() => !busy && onClose()} labelledBy="rc-title" variant="sheet" maxWidthClass="max-w-lg">
+      <h2 id="rc-title" className="text-lg font-bold text-slate-950 dark:text-white pr-8">
+        {beyondFree ? 'Request a change (quoted separately)' : 'Request revision'}
+      </h2>
+      <p className="mt-1 text-xs text-slate-600 dark:text-zinc-400">
+        {beyondFree
+          ? 'Your three included revisions have been used. Your Coordinator will send a separate quote for this change before work resumes.'
+          : `${freeRemaining} of 3 free revisions remaining on this project.`}
+      </p>
+
+      <form onSubmit={handleSubmit} className="mt-4 space-y-4" noValidate>
+        <div>
+          <label htmlFor="rc-feedback" className="block text-xs font-semibold text-slate-800 dark:text-zinc-200 mb-1.5">
+            What needs to change <span className="text-rose-600">*</span>
+          </label>
+          <textarea
+            id="rc-feedback"
+            rows={4}
+            value={feedback}
+            onChange={(e) => setFeedback(e.target.value)}
+            placeholder="Describe the exact changes needed (minimum 20 characters)..."
+            aria-invalid={error ? 'true' : undefined}
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-sm text-slate-900 dark:text-white focus:outline-hidden focus:border-[#EE6B50]"
+          />
+          <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
+            {trimmedLen} / {MIN_FEEDBACK_CHARS} minimum characters
+          </p>
         </div>
 
-        <form onSubmit={handleSubmit}>
-          <div className="modal-body">
-            <div
-              style={{
-                display: 'flex',
-                gap: '10px',
-                padding: '12px',
-                backgroundColor: 'var(--bg-subtle)',
-                borderRadius: 'var(--radius-md)',
-                marginBottom: 'var(--space-4)',
-                fontSize: '13px',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <AlertCircle size={16} color="var(--brand-primary)" style={{ flexShrink: 0, marginTop: '2px' }} />
-              <div>Describe what needs to change. Your Coordinator gets it in the project chat and plans the update with the team.</div>
-            </div>
+        <div>
+          <span className="block text-xs font-semibold text-slate-800 dark:text-zinc-200 mb-1.5">
+            Optional file attachment (up to {ATTACHMENT_LIMITS.maxFiles} files, 25 MB each)
+          </span>
+          <input ref={fileRef} type="file" multiple accept={ATTACHMENT_ACCEPT} className="hidden" onChange={onPick} />
+          <button
+            type="button"
+            disabled={busy || files.length >= ATTACHMENT_LIMITS.maxFiles}
+            onClick={() => fileRef.current?.click()}
+            className="w-full min-h-[44px] p-4 rounded-xl border border-dashed border-slate-300 dark:border-zinc-700 bg-slate-50/70 dark:bg-zinc-900/40 text-xs font-medium text-slate-700 dark:text-zinc-300 flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <UploadCloud className="w-4 h-4 text-slate-400" />
+            <span>Attach reference files</span>
+          </button>
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="rc-feedback">
-                Feedback & Required Modifications
-              </label>
-              <textarea
-                id="rc-feedback"
-                className="form-textarea"
-                rows={4}
-                placeholder="Be as specific as you can about design, copy or how something should work..."
-                value={feedback}
-                onChange={(e) => setFeedback(e.target.value)}
-                required
-                autoFocus
-              />
-              {tooLong && (
-                <p style={{ fontSize: '11px', color: '#B91C1C', marginTop: '4px' }}>
-                  Keep it under {CHAT_LIMITS.maxBodyLength.toLocaleString('en-IN')} characters.
-                </p>
-              )}
-            </div>
+          {files.length > 0 && (
+            <ul className="mt-2 space-y-1.5">
+              {files.map((f, idx) => (
+                <li
+                  key={`${f.name}-${idx}`}
+                  className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs"
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <Paperclip className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="truncate">{f.name}</span>
+                    <span className="text-slate-500">({formatBytes(f.size)})</span>
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${f.name}`}
+                    onClick={() => setFiles(files.filter((_, i) => i !== idx))}
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-rose-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
 
-            <div className="form-group">
-              <span className="form-label">Attachments & Markups (Optional)</span>
-              <input ref={fileRef} type="file" multiple hidden onChange={onPick} />
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                disabled={busy || files.length >= MAX_FILES}
-                style={{
-                  width: '100%',
-                  border: '1px dashed var(--border-strong)',
-                  borderRadius: 'var(--radius-md)',
-                  padding: 'var(--space-4)',
-                  textAlign: 'center',
-                  backgroundColor: 'var(--bg-canvas)',
-                  cursor: 'pointer',
-                }}
-              >
-                <UploadCloud size={24} color="var(--text-muted)" style={{ margin: '0 auto 6px' }} />
-                <div style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-primary)' }}>Click to attach screenshots or annotated PDFs</div>
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                  Up to {MAX_FILES} files, {formatBytes(CHAT_LIMITS.maxAttachmentBytes)} each
-                </div>
-              </button>
+        {notConnected && (
+          <div role="status" className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200">
+            Revision submission is not available yet.
+          </div>
+        )}
 
-              {files.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
-                  {files.map((f, i) => (
-                    <span
-                      key={`${f.name}-${i}`}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        fontSize: '11px',
-                        padding: '3px 8px',
-                        borderRadius: '4px',
-                        backgroundColor: 'var(--bg-subtle)',
-                        border: '1px solid var(--border-default)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      <Paperclip size={11} /> {f.name}
-                      {!busy && (
-                        <button
-                          type="button"
-                          aria-label={`Remove ${f.name}`}
-                          onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
-                          style={{ display: 'inline-flex', color: 'var(--text-muted)', cursor: 'pointer' }}
-                        >
-                          <X size={11} />
-                        </button>
-                      )}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
+        {error && (
+          <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+            {error}
+          </p>
+        )}
 
-            {error && (
-              <p role="alert" style={{ fontSize: '12px', color: '#B91C1C', marginTop: '4px' }}>
-                {error}
-              </p>
+        <div className="pt-2 flex justify-end gap-3">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+            className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-zinc-700 text-xs sm:text-sm font-semibold text-slate-700 dark:text-zinc-200 cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={busy || trimmedLen < MIN_FEEDBACK_CHARS}
+            className="min-h-[44px] px-5 py-2 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+          >
+            {busy ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <span>{beyondFree ? 'Request change' : 'Send revision request'}</span>
             )}
-          </div>
-
-          <div className="modal-footer">
-            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
-              Cancel
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={!feedback.trim() || tooLong || busy}>
-              {busy ? (
-                <>
-                  <Loader2 size={14} className="animate-spin" />
-                  <span>Sending...</span>
-                </>
-              ) : (
-                'Send Change Request'
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 };

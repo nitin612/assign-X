@@ -1,4 +1,8 @@
+> **Note (2026-12-16): Superseded by [BACKEND-ASKS.md](BACKEND-ASKS.md).** The client app now follows AssignExperts Platform PRD v1: fixed Coordinator quotes (no client budgets or milestones), passwordless email OTP (no passwords), and no saved payment methods. Historical integration notes from Dec 10-11 remain below for reference.
+
 # assign-X client app: API test and integration report
+
+> **PRD v1 Alignment Note (2026-12-16):** Budgets, client-defined milestones, password login/registration, and saved cards were removed per AssignExperts Platform PRD v1. See [BACKEND-ASKS.md](./BACKEND-ASKS.md) for the current canonical backend contract asks (`AUTH-*`, `SUB-*`, `PRJ-*`, `PAY-*`, `CR-*`, `SUP-*`). Historical notes below are retained for backend reference.
 
 For: the assignX-backend team
 From: the assign-X client web app (branch `feature-backend-api-integration`)

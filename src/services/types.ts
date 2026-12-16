@@ -33,6 +33,15 @@ export type ApiOtpPurpose = 'LOGIN' | 'REGISTER' | 'VERIFY_EMAIL';
 
 /* ---------- Auth ---------- */
 
+export type PrdProjectStatus =
+  | 'awaiting_quote'
+  | 'awaiting_payment'
+  | 'in_progress'
+  | 'in_review'
+  | 'delivered'
+  | 'completed'
+  | 'cancelled';
+
 export interface ApiUser {
   id: string;
   email: string;
@@ -41,12 +50,13 @@ export interface ApiUser {
   firstName?: string | null;
   lastName?: string | null;
   phoneE164?: string | null;
+  dateOfBirth?: string | null;
+  segment?: 'individual' | 'business' | 'agency' | 'other' | string | null;
+  businessName?: string | null;
+  gstin?: string | null;
   avatarUrl?: string | null;
-  designation?: string | null;
-  department?: string | null;
   timezone?: string | null;
   status?: string;
-  twoFactorEnabled?: boolean;
   createdAt?: string;
 }
 
@@ -57,50 +67,41 @@ export interface ApiTokens {
   expiresIn?: number;
 }
 
-export interface ApiAuthSuccess extends ApiTokens {
+export interface ApiAuthSuccess extends Partial<ApiTokens> {
   message?: string;
   user: ApiUser;
 }
 
-export interface ApiTwoFactorChallenge {
-  requires2FA: true;
-  tempToken: string;
-  email: string;
-  message?: string;
-}
-
-export type ApiLoginResponse = ApiAuthSuccess | ApiTwoFactorChallenge;
-
 export type ApiVerifyCodeResponse =
-  | (ApiAuthSuccess & { verified: true; userExists: true })
-  /** Not sent yet: the shape we asked for so a code sign-in still needs the 2FA code (BACKEND-GAPS 1.8). */
-  | { verified: true; userExists: true; requires2FA: true; email: string; tempToken: string }
+  | (ApiAuthSuccess & { verified: true; userExists: true; requires2FA?: false })
+  | { verified: true; userExists: true; requires2FA: true; tempToken?: string; email?: string; message?: string }
   | { verified: true; userExists: false; email: string; message?: string };
-
-export interface LoginPayload {
-  email: string;
-  password: string;
-  rememberMe?: boolean;
-  expectedRole?: ApiRole;
-}
 
 export interface RegisterPayload {
   email: string;
-  password: string;
-  fullName?: string;
-  phoneE164?: string;
-  role?: 'CLIENT';
+  fullName: string;
+  phoneE164: string;
+  dateOfBirth: string;
+  segment?: 'individual' | 'business' | 'agency' | 'other';
+  businessName?: string;
+  acquisitionSource?: string;
 }
 
-export interface TwoFactorValidatePayload {
-  email: string;
-  code: string;
-  tempToken: string;
+export interface CheckIdentityResponse {
+  exists: boolean;
+  role?: ApiRole | string;
+  conflict?: boolean;
+  sameSurface?: boolean;
+  message?: string;
 }
 
-export interface ApiTwoFactorSetup {
-  secret: string;
-  otpAuthUrl: string;
+export interface ApiLoginHistoryItem {
+  id: string;
+  device?: string | null;
+  location?: string | null;
+  ipAddress?: string | null;
+  createdAt: string;
+  success?: boolean;
 }
 
 /* ---------- Users ---------- */
@@ -110,8 +111,8 @@ export interface PersonalInfoPayload {
   lastName?: string;
   fullName?: string;
   phoneE164?: string;
-  designation?: string;
-  department?: string;
+  segment?: 'individual' | 'business' | 'agency' | 'other';
+  businessName?: string;
   timezone?: string;
 }
 
@@ -203,7 +204,6 @@ export interface ApiCategoryCard {
   color: string;
   bgColor: string;
   description: string;
-  // The backend also sends a named `supervisor` here. The client never reads it.
 }
 
 export interface ApiPromptTemplate {
@@ -212,7 +212,6 @@ export interface ApiPromptTemplate {
   category: string;
   prompt: string;
   details: string;
-  /** Typical budget in whole rupees. */
   budget?: number;
 }
 
@@ -233,35 +232,44 @@ export interface ApiProjectAttachment {
   createdAt?: string;
 }
 
-/**
- * The work endpoints currently return the whole project row, including staff contact details and
- * internal money fields (reported as a backend gap). Only the fields below are read; everything
- * else is dropped by the mapper and never stored.
- */
 export interface ApiProject {
   id: string;
   projectCode: string;
   title: string;
-  category: ApiWorkCategory;
-  status: ApiProjectStatus;
+  category: ApiWorkCategory | string;
+  prdCategory?: string | null;
+  status: ApiProjectStatus | PrdProjectStatus | string;
   outcomeDescription: string;
   detailedDescription?: string | null;
+  categoryAnswers?: Record<string, unknown> | null;
   requiredFeatures?: string[];
   referenceLinks?: string[];
   preferredTech?: string | null;
   additionalNotes?: string | null;
+  urgency?: 'standard' | 'express' | 'urgent' | string | null;
   timelineType?: 'ASAP' | 'DEADLINE' | 'FLEXIBLE' | string;
   deadlineDate?: string | null;
+  deadlineUtc?: string | null;
   deadlineText?: string | null;
-  /** Client budget. budgetMin, budgetMax and budgetFixed are whole rupees today. */
-  budgetType?: 'FIXED' | 'RANGE' | 'ESTIMATE' | string | null;
-  budgetMin?: number | null;
-  budgetMax?: number | null;
-  budgetFixed?: number | null;
   quoteAmountMinor?: number | null;
   quoteCurrency?: string | null;
   quoteExpiresAt?: string | null;
   quoteNote?: string | null;
+  deliveryDurationHours?: number | null;
+  creditsAppliedInr?: number | null;
+  invoiceNumber?: string | null;
+  progressPercent?: number | null;
+  progressLabel?: string | null;
+  progressUpdatedAt?: string | null;
+  flagCount?: number | null;
+  revisionCount?: number | null;
+  unreadCount?: number | null;
+  paidAt?: string | null;
+  deliveredAt?: string | null;
+  approvedAt?: string | null;
+  cancelledAt?: string | null;
+  cancellationReason?: string | null;
+  refundStatus?: string | null;
   attachments?: ApiProjectAttachment[];
   createdAt: string;
   updatedAt: string;
@@ -274,7 +282,7 @@ export interface AttachmentInput {
   fileSize: number;
 }
 
-/** Body of POST /work/requests. Budget amounts are whole rupees (see lib/budget.ts); the final price is AssignX's quote. */
+/** Body of POST /work/requests. One fixed quote set by the Coordinator; no client budget fields. */
 export interface CreateWorkRequestPayload {
   outcomeDescription: string;
   category: ApiWorkCategory;
@@ -285,17 +293,45 @@ export interface CreateWorkRequestPayload {
   attachments?: AttachmentInput[];
   preferredTech?: string;
   additionalNotes?: string;
+  urgency?: 'standard' | 'express' | 'urgent';
   timelineType?: 'asap' | 'deadline' | 'flexible';
   deadlineDate?: string;
   deadlineText?: string;
-  budgetType?: 'fixed' | 'range' | 'estimate';
-  budgetMin?: number;
-  budgetMax?: number;
-  budgetFixed?: number;
   isDraft?: boolean;
 }
 
 export type UpdateDraftPayload = Partial<Omit<CreateWorkRequestPayload, 'isDraft'>> & { submit?: boolean };
+
+export interface ApiPublicContactPayload {
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+  projectId?: string;
+  attachmentIds?: string[];
+}
+
+export interface ApiPaymentIntentResponse {
+  orderId: string;
+  amountMinor: number;
+  currency: string;
+  keyId: string;
+  creditsAppliedInr?: number;
+}
+
+export interface ApiCreditsSummary {
+  balanceInr: number;
+  referralCode: string;
+  referralUrl: string;
+  history: {
+    id: string;
+    type: 'earned' | 'redeemed' | 'refunded';
+    amountInr: number;
+    reason: string;
+    projectCode?: string;
+    createdAt: string;
+  }[];
+}
 
 /* ---------- Chat ---------- */
 
@@ -345,6 +381,6 @@ export interface ApiMessagePage {
 
 export interface SendMessagePayload {
   body: string;
-  clientMessageId?: string;
+  clientMessageId: string;
   attachmentIds?: string[];
 }

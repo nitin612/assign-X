@@ -1,573 +1,339 @@
-/* Modern Client Marketplace Dashboard, AssignX with Framer Motion.
-   There is no "list my requests" endpoint yet (PRJ-002), so it shows drafts from GET /work/drafts
-   and the requests opened or sent in this tab, read live by id. */
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+/*
+ * AssignX Client Dashboard (PRD 9.2):
+ * - Attention band (quotes waiting first, deliveries ready second, hidden when none; no drafts)
+ * - Project list via GET /projects (PRJ-002), falling back to session projects if PRJ-002 is not live yet
+ * - Filters: All, Awaiting payment, In progress, Ready for approval, Completed, Cancelled
+ * - 300ms debounced search on title and project code, 10 per page, action-first sort
+ */
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowRight, ChevronLeft, ChevronRight, FolderKanban, Plus, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useNavigation } from '../context/NavigationContext';
-import { MetricCard } from '../components/common/MetricCard';
-import { ActionRequiredCard } from '../components/project/ActionRequiredCard';
-import type { AttentionKind } from '../components/project/ActionRequiredCard';
 import { ProjectCard } from '../components/project/ProjectCard';
-import { ErrorBlock, NotAvailable } from '../components/common/LoadStates';
-import { projectPath } from '../lib/openProject';
-import { categoryLabel, describeTimeline, formatDate, formatMoney, STATUS_LABEL } from '../services';
-import type { Project, ProjectStatus } from '../types';
-import {
-  Bell,
-  Briefcase,
-  CheckCircle2,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ArrowRight,
-  FileText,
-  ReceiptText,
-  Search,
-  ShieldCheck
-} from 'lucide-react';
-import { toLocalDate } from '../lib/dates';
+import { ErrorBlock, Loading } from '../components/common/LoadStates';
+import { ApiError, errorMessage, workService } from '../services';
+import type { Project } from '../types';
+import type { PrdProjectStatus } from '../services/types';
 
-type Filter = 'all' | 'action' | 'active';
+type FilterChip =
+  | 'all'
+  | 'awaiting_payment'
+  | 'in_progress'
+  | 'delivered'
+  | 'completed'
+  | 'cancelled';
 
-const ACTIVE: ProjectStatus[] = ['IN_PROGRESS', 'IN_REVIEW', 'DELIVERED', 'REVISION_REQUESTED'];
-const WAITING: ProjectStatus[] = ['UNDER_REVIEW', 'AWAITING_QUOTE'];
-const CLOSED: ProjectStatus[] = ['COMPLETED', 'CANCELLED'];
+const FILTERS: { id: FilterChip; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'awaiting_payment', label: 'Awaiting payment' },
+  { id: 'in_progress', label: 'In progress' },
+  { id: 'delivered', label: 'Ready for approval' },
+  { id: 'completed', label: 'Completed' },
+  { id: 'cancelled', label: 'Cancelled' },
+];
 
-const isQuoteReady = (p: Project) => p.status === 'AWAITING_PAYMENT' && Boolean(p.quote);
-const needsAction = (p: Project) => isQuoteReady(p) || p.status === 'DELIVERED';
+const PAGE_SIZE = 10;
 
-/** A real date on the selected request's timeline. Nothing here is estimated. */
-interface TimelinePoint {
-  id: string;
-  name: string;
-  /** ISO date, when there is one. */
-  date?: string;
-  dateLabel: string;
-  detail: string;
-  footer: string;
-  color: string;
-}
-
-const pointsFor = (p: Project): TimelinePoint[] => {
-  const points: TimelinePoint[] = [
-    {
-      id: 'sent',
-      name: 'Request sent',
-      date: p.createdAt,
-      dateLabel: formatDate(p.createdAt) || 'Sent',
-      detail: `Sent ${formatDate(p.createdAt)}`,
-      footer: p.projectCode || 'Sent',
-      color: '#22C55E',
-    },
-  ];
-  if (p.quote) {
-    points.push({
-      id: 'quote',
-      name: 'Fixed quote',
-      date: p.quote.expiresAt,
-      dateLabel: p.quote.expiresAt ? formatDate(p.quote.expiresAt) : 'Quote',
-      detail: p.quote.expiresAt ? `Valid until ${formatDate(p.quote.expiresAt)}` : 'Fixed price from AssignX',
-      footer: formatMoney(p.quote.price.amountMinor),
-      color: '#F59E0B',
-    });
-  }
-  points.push({
-    id: 'target',
-    name: 'Target date',
-    date: p.deadlineDate,
-    dateLabel: p.deadlineDate ? formatDate(p.deadlineDate) : describeTimeline(p),
-    detail: describeTimeline(p),
-    footer: STATUS_LABEL[p.status],
-    color: p.status === 'COMPLETED' ? '#22C55E' : '#EE6B50',
-  });
-  return points;
-};
-
-/** Monday-first weekday index (0..6) of an ISO date, or -1. */
-const weekdayIndex = (iso?: string): number => {
-  const d = toLocalDate(iso);
-  return d ? (d.getDay() + 6) % 7 : -1;
-};
-
-const greeting = (): string => {
-  const h = new Date().getHours();
-  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+const ACTION_RANK: Record<PrdProjectStatus, number> = {
+  awaiting_payment: 0,
+  delivered: 1,
+  awaiting_quote: 2,
+  in_progress: 3,
+  in_review: 4,
+  completed: 5,
+  cancelled: 6,
 };
 
 export const DashboardPage: React.FC = () => {
-  const { currentUser, recentProjects, drafts, reloadDrafts, unreadCount } = useApp();
+  const { currentUser, recentProjects } = useApp();
   const { navigate } = useNavigation();
 
-  // Metrics (real counts from this tab's requests and the drafts list)
-  const openRequests = recentProjects.filter(p => !CLOSED.includes(p.status));
-  const waitingForQuote = recentProjects.filter(p => WAITING.includes(p.status));
-  const quotesReady = recentProjects.filter(isQuoteReady);
-  const delivered = recentProjects.filter(p => p.status === 'DELIVERED');
-  const activeProjects = recentProjects.filter(p => ACTIVE.includes(p.status));
-  const actionRequiredProjects = recentProjects.filter(needsAction);
+  const [filter, setFilter] = useState<FilterChip>('all');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
 
-  const attentionItems: { project: Project; kind: AttentionKind }[] = [
-    ...quotesReady.map(project => ({ project, kind: 'quote' as const })),
-    ...delivered.map(project => ({ project, kind: 'delivered' as const })),
-    ...drafts.data.map(project => ({ project, kind: 'draft' as const })),
-  ];
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [listApiMissing, setListApiMissing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const [showAllActions, setShowAllActions] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedProjectIndex, setSelectedProjectIndex] = useState(0);
-  const [selectedPointIndex, setSelectedPointIndex] = useState(0);
-  const [showFilterMenu, setShowFilterMenu] = useState(false);
-  const [activeFilter, setActiveFilter] = useState<Filter>('all');
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+      setPage(1);
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [searchInput]);
 
-  // Currently selected request for the timeline card
-  const projectIndex = Math.min(selectedProjectIndex, Math.max(recentProjects.length - 1, 0));
-  const currentProject: Project | undefined = recentProjects[projectIndex];
-  const points = currentProject ? pointsFor(currentProject) : [];
-  const pointIndex = Math.min(selectedPointIndex, Math.max(points.length - 1, 0));
-  const activePoint = points[pointIndex];
+  const [reloadTick, setReloadTick] = useState(0);
 
-  const handlePrevProject = () => {
-    if (recentProjects.length < 2) return;
-    setSelectedProjectIndex(projectIndex === 0 ? recentProjects.length - 1 : projectIndex - 1);
-    setSelectedPointIndex(0);
-  };
+  const retryLoad = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    setListApiMissing(false);
+    setReloadTick((t) => t + 1);
+  }, []);
 
-  const handleNextProject = () => {
-    if (recentProjects.length < 2) return;
-    setSelectedProjectIndex(projectIndex === recentProjects.length - 1 ? 0 : projectIndex + 1);
-    setSelectedPointIndex(0);
-  };
+  useEffect(() => {
+    let cancelled = false;
+    workService
+      .listProjects({
+        status: filter === 'all' ? undefined : filter,
+        search: debouncedSearch || undefined,
+        page,
+        limit: PAGE_SIZE,
+      })
+      .then(
+        (res) => {
+          if (cancelled) return;
+          setProjects(res.projects);
+          setTotal(res.total);
+          setListApiMissing(false);
+          setError(null);
+          setLoading(false);
+        },
+        (err) => {
+          if (cancelled) return;
+          if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
+            setListApiMissing(true);
+            setProjects(recentProjects);
+            setTotal(recentProjects.length);
+            setError(null);
+          } else {
+            setError(errorMessage(err, 'Could not load your projects.'));
+          }
+          setLoading(false);
+        },
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [filter, debouncedSearch, page, recentProjects, reloadTick]);
 
-  // Filter requests for the Active Work list
-  const filteredProjects = recentProjects.filter(p => {
-    const q = searchQuery.trim().toLowerCase();
-    const matchesSearch =
-      !q ||
-      p.title.toLowerCase().includes(q) ||
-      p.projectCode.toLowerCase().includes(q) ||
-      categoryLabel(p.category).toLowerCase().includes(q);
-    if (!matchesSearch) return false;
+  const sourceList = listApiMissing ? recentProjects : projects;
 
-    if (activeFilter === 'action') return needsAction(p);
-    if (activeFilter === 'active') return ACTIVE.includes(p.status);
-    return true;
-  });
+  const quotesWaiting = useMemo(
+    () => sourceList.filter((p) => p.prdStatus === 'awaiting_payment'),
+    [sourceList],
+  );
+  const deliveriesReady = useMemo(
+    () => sourceList.filter((p) => p.prdStatus === 'delivered'),
+    [sourceList],
+  );
 
-  const displayedActions = showAllActions ? attentionItems : attentionItems.slice(0, 2);
+  const visibleList = useMemo(() => {
+    let list = [...sourceList];
+    if (listApiMissing) {
+      if (filter !== 'all') {
+        list = list.filter((p) => p.prdStatus === filter);
+      }
+      if (debouncedSearch) {
+        const q = debouncedSearch.toLowerCase();
+        list = list.filter(
+          (p) => p.title.toLowerCase().includes(q) || p.projectCode.toLowerCase().includes(q),
+        );
+      }
+    }
+    list.sort((a, b) => {
+      const rankA = (ACTION_RANK as Record<string, number>)[a.prdStatus] ?? 99;
+      const rankB = (ACTION_RANK as Record<string, number>)[b.prdStatus] ?? 99;
+      const rankDiff = rankA - rankB;
+      if (rankDiff !== 0) return rankDiff;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+    if (listApiMissing) {
+      const start = (page - 1) * PAGE_SIZE;
+      return list.slice(start, start + PAGE_SIZE);
+    }
+    return list;
+  }, [sourceList, listApiMissing, filter, debouncedSearch, page]);
 
-  // Position calculation for timeline points
-  const total = points.length || 1;
-  const posFor = (idx: number) => (total === 1 ? 50 : Math.round(14 + (idx * 72) / (total - 1)));
-  const currentPosPercent = posFor(pointIndex);
+  const effectiveTotal = listApiMissing
+    ? sourceList.filter((p) => {
+        if (filter !== 'all' && p.prdStatus !== filter) return false;
+        if (debouncedSearch) {
+          const q = debouncedSearch.toLowerCase();
+          return p.title.toLowerCase().includes(q) || p.projectCode.toLowerCase().includes(q);
+        }
+        return true;
+      }).length
+    : total;
 
-  const name = currentUser?.firstName || currentUser?.fullName?.split(' ')[0];
-  const draftsLoading = drafts.state === 'loading' && drafts.data.length === 0;
+  const totalPages = Math.max(1, Math.ceil(effectiveTotal / PAGE_SIZE));
 
   return (
-    <div className="flex flex-col gap-8 w-full max-w-7xl mx-auto pb-12">
-      {/* ── 1. Top Header & Greeting ──────────────────────────── */}
-      <motion.div
-        initial={{ opacity: 0, y: -8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.3 }}
-        className="flex items-center justify-between flex-wrap gap-4"
-      >
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="text-sm font-normal text-slate-500 dark:text-zinc-400 mb-1">
-            {name ? `${greeting()}, ${name}.` : `${greeting()}.`}
-          </div>
-          <div className="flex items-center gap-3.5 flex-wrap">
-            <h1 className="text-3xl lg:text-4xl font-semibold tracking-tight text-slate-950 dark:text-white leading-none">
-              Here’s your work at a glance.
-            </h1>
-            <span className="px-3 py-1 rounded-full text-xs font-medium bg-[#E0E7FF] text-[#4338CA] dark:bg-indigo-950 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
-              Let’s Build
-            </span>
-          </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-950 dark:text-white tracking-tight">
+            {currentUser?.firstName ? `Welcome, ${currentUser.firstName}` : 'Dashboard'}
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-zinc-400">
+            Track quotes, active tasks, and finished deliverables in one place.
+          </p>
         </div>
 
         <button
-          className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-b from-[#FA795C] to-[#D95236] hover:brightness-105 active:scale-98 text-white font-semibold text-sm shadow-md hover:shadow-lg transition-all cursor-pointer"
+          type="button"
           onClick={() => navigate('/create')}
+          className="min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-sm font-semibold inline-flex items-center gap-2 hover:brightness-105 cursor-pointer shadow-xs"
         >
-          <span>Create New Work</span>
-          <ArrowRight size={16} />
+          <Plus className="w-4 h-4" />
+          <span>New task</span>
         </button>
-      </motion.div>
+      </div>
 
-      {/* ── 2. Request Timeline Scrubber with Framer Motion ── */}
-      <div className="milestone-scrubber-card overflow-hidden">
-        {/* Scrubber Header */}
-        <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={currentProject?.id ?? 'none'}
-              initial={{ opacity: 0, x: -10 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 10 }}
-              transition={{ duration: 0.2 }}
-              className="flex items-center gap-2.5 min-w-0"
-            >
-              <span className="text-[15px] font-semibold text-slate-950 dark:text-white truncate">
-                {currentProject ? currentProject.title : 'Request timeline'}
-              </span>
-              {currentProject && (
-                <span className="text-xs px-2.5 py-0.5 rounded-full bg-orange-50 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300 font-medium border border-orange-100 dark:border-orange-900/40 shrink-0">
-                  {STATUS_LABEL[currentProject.status]}
-                  {currentProject.projectCode ? ` · ${currentProject.projectCode}` : ''}
-                </span>
-              )}
-            </motion.div>
-          </AnimatePresence>
-
-          <div className="text-xs text-slate-500 dark:text-zinc-400 font-normal flex items-center gap-1.5">
-            <ShieldCheck size={13} className="text-[#EE6B50]" />
-            <span>Handled by</span>
-            <strong className="text-slate-800 dark:text-zinc-200 font-medium">your Coordinator</strong>
-          </div>
-        </div>
-
-        {/* Timeline Axis Track */}
-        <div className="scrubber-track-container relative py-2">
-          <button
-            className="scrubber-arrow-btn cursor-pointer hover:scale-110 active:scale-95 transition-transform disabled:opacity-40 disabled:cursor-default"
-            onClick={handlePrevProject}
-            disabled={recentProjects.length < 2}
-            title="Previous request"
-            aria-label="Previous request"
-          >
-            <ChevronLeft size={16} />
-          </button>
-
-          <div className="scrubber-axis-wrapper relative min-h-[145px] flex flex-col justify-end pt-12 pb-2">
-            {/* Horizontal Timeline Track */}
-            <div className="scrubber-line" />
-
-            {!currentProject && (
-              <div className="absolute inset-x-0 top-6 flex justify-center px-4">
-                <p className="text-xs text-slate-500 dark:text-zinc-400 text-center max-w-sm leading-relaxed">
-                  Send or open a request to see its dates here: when you sent it, when the quote is valid until, and your target date.
-                </p>
-              </div>
-            )}
-
-            {/* Framer Motion Gliding Floating Tooltip Card */}
-            {currentProject && activePoint && (
-              <motion.div
-                layout
-                animate={{
-                  left: `${currentPosPercent}%`,
-                  x: '-50%'
-                }}
-                transition={{
-                  type: 'spring',
-                  stiffness: 350,
-                  damping: 28
-                }}
-                className="absolute top-1 z-20"
-                style={{ pointerEvents: 'auto' }}
-              >
-                <motion.div
-                  initial={{ scale: 0.9, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  whileHover={{ scale: 1.03 }}
-                  className="w-[185px] bg-[#FEF3C7] dark:bg-[#2D2312] border border-[#FDE68A] dark:border-[#78350F] rounded-xl p-2.5 shadow-md cursor-pointer"
-                  onClick={() => navigate(projectPath(currentProject))}
-                >
-                  <div className="text-xs font-semibold text-[#92400E] dark:text-[#FDE68A] truncate mb-0.5">
-                    {activePoint.name}
-                  </div>
-                  <div className="text-[11px] text-[#B45309] dark:text-[#FCD34D] mb-1.5 leading-tight font-normal truncate">
-                    {activePoint.detail}
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <CheckCircle2 size={12} className="shrink-0" style={{ color: activePoint.color }} />
-                      <span className="text-[11px] font-semibold text-[#92400E] dark:text-[#FDE68A] truncate">
-                        {activePoint.footer}
-                      </span>
-                    </div>
-                    <ChevronRight size={13} className="text-amber-600 shrink-0" />
-                  </div>
-                </motion.div>
-              </motion.div>
-            )}
-
-            {/* Pinned timeline points for the selected request */}
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={currentProject?.id ?? 'none'}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.25 }}
-                className="w-full h-full"
-              >
-                {points.map((pt, idx) => {
-                  const isSelected = pointIndex === idx;
-
-                  return (
-                    <div
-                      key={pt.id}
-                      className="scrubber-pin-anchor"
-                      style={{ left: `${posFor(idx)}%` }}
-                      onClick={() => setSelectedPointIndex(idx)}
-                    >
-                      <motion.div
-                        whileHover={{ scale: 1.25 }}
-                        whileTap={{ scale: 0.9 }}
-                        animate={{
-                          scale: isSelected ? 1.15 : 1,
-                          boxShadow: isSelected ? '0 0 0 4px rgba(238, 107, 80, 0.35)' : '0 2px 4px rgba(0,0,0,0.15)'
-                        }}
-                        className="scrubber-pin-circle"
-                        style={{ backgroundColor: pt.color }}
-                        title={`${pt.name}: ${pt.detail}`}
-                      >
-                        {idx + 1}
-                      </motion.div>
-                    </div>
-                  );
-                })}
-              </motion.div>
-            </AnimatePresence>
-
-            {/* Date Labels along the axis */}
-            {points.length > 0 && (
-              <div
-                className="scrubber-dates-grid"
-                style={{ gridTemplateColumns: `repeat(${points.length}, 1fr)` }}
-              >
-                {points.map((pt, idx) => {
-                  const day = weekdayIndex(pt.date);
-                  return (
-                    <div
-                      key={pt.id}
-                      className="scrubber-date-col cursor-pointer hover:opacity-80 transition-opacity"
-                      onClick={() => setSelectedPointIndex(idx)}
-                    >
-                      <div className={`scrubber-date-label ${pointIndex === idx ? 'text-[#EE6B50] dark:text-orange-400 font-bold' : ''}`}>
-                        {pt.dateLabel}
-                      </div>
-                      <div className="scrubber-days-row">
-                        {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((letter, dIdx) => (
-                          <span
-                            key={dIdx}
-                            className={`scrubber-day-letter ${dIdx === day ? 'active-day' : ''}`}
-                          >
-                            {letter}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <button
-            className="scrubber-arrow-btn cursor-pointer hover:scale-110 active:scale-95 transition-transform disabled:opacity-40 disabled:cursor-default"
-            onClick={handleNextProject}
-            disabled={recentProjects.length < 2}
-            title="Next request"
-            aria-label="Next request"
-          >
-            <ChevronRight size={16} />
-          </button>
-        </div>
-
-        {/* Scrubber Search & Quick Filter Controls */}
-        <div className="scrubber-controls-row pt-2">
-          <div className="scrubber-search-box">
-            <Search size={14} className="text-slate-400" />
-            <input
-              type="text"
-              aria-label="Search requests"
-              placeholder="Search requests..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="scrubber-search-input"
-            />
-          </div>
-
-          <div className="relative">
-            <button
-              className="scrubber-quick-filters-btn cursor-pointer"
-              onClick={() => setShowFilterMenu(!showFilterMenu)}
-            >
-              <span>
-                {activeFilter === 'all' ? 'All Requests' : activeFilter === 'action' ? 'Action Required' : 'In Progress'}
-              </span>
-              <ChevronDown size={14} />
-            </button>
-            {showFilterMenu && (
-              <motion.div
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="scrubber-filter-dropdown"
-              >
-                <button
-                  className={`filter-dropdown-item ${activeFilter === 'all' ? 'active' : ''}`}
-                  onClick={() => { setActiveFilter('all'); setShowFilterMenu(false); }}
-                >
-                  All Requests ({recentProjects.length})
-                </button>
-                <button
-                  className={`filter-dropdown-item ${activeFilter === 'action' ? 'active' : ''}`}
-                  onClick={() => { setActiveFilter('action'); setShowFilterMenu(false); }}
-                >
-                  Action Required ({actionRequiredProjects.length})
-                </button>
-                <button
-                  className={`filter-dropdown-item ${activeFilter === 'active' ? 'active' : ''}`}
-                  onClick={() => { setActiveFilter('active'); setShowFilterMenu(false); }}
-                >
-                  In Progress ({activeProjects.length})
-                </button>
-              </motion.div>
-            )}
-          </div>
-
-          {/* Request Switcher Quick Pills */}
-          <div className="hidden md:flex items-center gap-1.5 ml-auto">
-            {recentProjects.slice(0, 3).map((p, pIdx) => (
+      {/* Attention band (PRD 9.2): quotes first, deliveries second, hidden when neither */}
+      {(quotesWaiting.length > 0 || deliveriesReady.length > 0) && (
+        <section aria-label="Needs your attention" className="space-y-2.5">
+          {quotesWaiting.length > 0 && (
+            <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm font-semibold text-amber-950 dark:text-amber-100">
+                You have {quotesWaiting.length} {quotesWaiting.length === 1 ? 'quote' : 'quotes'} waiting.
+              </p>
               <button
-                key={p.id}
-                className={`text-[11px] font-semibold px-2.5 py-1 rounded-full transition-all cursor-pointer ${projectIndex === pIdx
-                    ? 'bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-200 dark:hover:bg-zinc-700'
-                  }`}
-                onClick={() => {
-                  setSelectedProjectIndex(pIdx);
-                  setSelectedPointIndex(0);
-                }}
+                type="button"
+                onClick={() => navigate(`/work/${encodeURIComponent(quotesWaiting[0].id)}`)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
-                {p.title.split(' ')[0]} {p.title.split(' ')[1] || ''}
+                <span>View and pay</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* ── 3. Summary Metric Cards ───────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <MetricCard
-          label="Open Requests"
-          value={openRequests.length}
-          subtext={`${waitingForQuote.length} waiting for a quote`}
-          icon={<Briefcase size={17} color="#EE6B50" />}
-          iconBg="rgba(238, 107, 80, 0.08)"
-        />
-        <MetricCard
-          label="Quotes Ready"
-          value={quotesReady.length}
-          subtext={quotesReady.length > 0 ? 'Ready for your review' : 'Nothing to review'}
-          icon={<ReceiptText size={17} color="#EA580C" />}
-          iconBg="rgba(234, 88, 12, 0.08)"
-        />
-        <MetricCard
-          label="Drafts"
-          value={draftsLoading ? '...' : drafts.data.length}
-          subtext={draftsLoading ? 'Loading drafts' : 'Saved but not sent'}
-          icon={<FileText size={17} color="#16A34A" />}
-          iconBg="rgba(22, 163, 74, 0.08)"
-        />
-        <MetricCard
-          label="Unread Updates"
-          value={unreadCount}
-          subtext={unreadCount > 0 ? 'In your notifications' : 'You are all caught up'}
-          icon={<Bell size={17} color="#64748B" />}
-          iconBg="rgba(100, 116, 139, 0.08)"
-        />
-      </div>
-
-      {drafts.state === 'error' && (
-        <ErrorBlock message={drafts.error ?? 'Could not load drafts.'} onRetry={() => void reloadDrafts()} />
-      )}
-
-      {/* ── 4. Action Required Section ────────────────────────── */}
-      {attentionItems.length > 0 && (
-        <section className="flex flex-col gap-3.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-xl font-semibold text-slate-950 dark:text-white tracking-tight">
-                Action Required
-              </h2>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-900">
-                {attentionItems.length} Pending
-              </span>
             </div>
+          )}
 
-            {attentionItems.length > 2 && (
+          {deliveriesReady.length > 0 && (
+            <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm font-semibold text-emerald-950 dark:text-emerald-100">
+                {deliveriesReady.length} {deliveriesReady.length === 1 ? 'delivery' : 'deliveries'} ready for your approval.
+              </p>
               <button
-                className="text-xs font-semibold text-slate-700 dark:text-zinc-300 hover:text-[#EE6B50] dark:hover:text-orange-400 flex items-center gap-1 cursor-pointer transition-colors"
-                onClick={() => setShowAllActions(!showAllActions)}
+                type="button"
+                onClick={() => navigate(`/work/${encodeURIComponent(deliveriesReady[0].id)}`)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <span>{showAllActions ? 'Show Less' : `View All (${attentionItems.length})`}</span>
-                <span>{showAllActions ? '↑' : '→'}</span>
+                <span>Review</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
-            )}
-          </div>
-
-          <div className="flex flex-col gap-3">
-            {displayedActions.map(({ project, kind }) => (
-              <ActionRequiredCard
-                key={`${kind}-${project.id}`}
-                project={project}
-                kind={kind}
-                onActionClick={() => {
-                  if (kind === 'delivered') {
-                    navigate(`/work/${encodeURIComponent(project.id)}/messages`);
-                  } else {
-                    navigate(projectPath(project));
-                  }
-                }}
-              />
-            ))}
-          </div>
+            </div>
+          )}
         </section>
       )}
 
-      {/* ── 5. Active Work Requests ───────────────────────────── */}
-      <section className="flex flex-col gap-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-xl font-semibold text-slate-950 dark:text-white tracking-tight">
-              Active Work
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-zinc-400 font-normal mt-0.5">
-              Requests you sent or opened in this tab. A full list of your requests is coming soon.
-            </p>
-          </div>
+      {listApiMissing && (
+        <div role="status" className="p-3.5 rounded-xl bg-slate-100 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-600 dark:text-zinc-400">
+          Full account project listing is not available yet. Showing projects created or opened in this session.
+        </div>
+      )}
 
-          <button
-            className="text-xs font-semibold text-slate-700 dark:text-zinc-300 hover:text-[#EE6B50] dark:hover:text-orange-400 flex items-center gap-1 cursor-pointer transition-colors"
-            onClick={() => navigate('/work')}
-          >
-            <span>View All ({filteredProjects.length})</span>
-            <span>→</span>
-          </button>
+      {/* Search & Status Filters */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter projects by status">
+          {FILTERS.map((f) => {
+            const active = filter === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setFilter(f.id);
+                  setPage(1);
+                }}
+                className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-slate-900 dark:bg-white border-slate-900 dark:border-white text-white dark:text-slate-900'
+                    : 'bg-white dark:bg-[#121216] border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 hover:border-slate-300'
+                }`}
+              >
+                {f.label}
+              </button>
+            );
+          })}
         </div>
 
-        {recentProjects.length === 0 ? (
-          <NotAvailable
-            compact
-            icon={Briefcase}
-            title="Nothing opened yet"
-            description="Requests you send or open will show here. Links in your notifications and emails open any request."
+        <div className="relative w-full md:w-72">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <label htmlFor="dash-search" className="sr-only">
+            Search by title or project code
+          </label>
+          <input
+            id="dash-search"
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Search title or AX code..."
+            className="w-full min-h-[44px] pl-10 pr-3.5 py-2 rounded-xl bg-white dark:bg-[#121216] border border-slate-200 dark:border-zinc-800 text-sm text-slate-900 dark:text-white focus:outline-hidden focus:border-[#EE6B50]"
           />
-        ) : filteredProjects.length === 0 ? (
-          <NotAvailable compact icon={Search} title="No requests match" description="Try a different search or filter." />
+        </div>
+      </div>
+
+      {/* Project List */}
+      {loading ? (
+        <Loading label="Loading projects..." />
+      ) : error ? (
+        <ErrorBlock message={error} onRetry={retryLoad} />
+      ) : visibleList.length === 0 ? (
+        filter !== 'all' || debouncedSearch ? (
+          <p className="py-12 text-center text-sm text-slate-600 dark:text-zinc-400">No projects with this status</p>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filteredProjects.map(project => (
-              <ProjectCard key={project.id} project={project} />
+          <div className="py-14 px-6 text-center rounded-2xl bg-white dark:bg-[#121216] border border-slate-200 dark:border-zinc-800 space-y-4">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-orange-50 dark:bg-orange-950/40 text-[#D95236] dark:text-[#FA795C] flex items-center justify-center">
+              <FolderKanban className="w-6 h-6" />
+            </div>
+            <h2 className="text-lg font-bold text-slate-950 dark:text-white">You have not submitted a task yet</h2>
+            <p className="text-sm text-slate-600 dark:text-zinc-400 max-w-md mx-auto">
+              Describe what you need done in plain words and receive one fixed quote from your Coordinator.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('/create')}
+              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-sm font-semibold inline-flex items-center gap-2 hover:brightness-105 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Submit a task</span>
+            </button>
+          </div>
+        )
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {visibleList.map((p) => (
+              <ProjectCard key={p.id} project={p} />
             ))}
           </div>
-        )}
-      </section>
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-2 text-xs text-slate-600 dark:text-zinc-400">
+              <span>
+                Page {page} of {totalPages}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-zinc-800 inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Previous</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-zinc-800 inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 };

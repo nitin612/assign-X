@@ -3,9 +3,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
-  Clock,
   Download,
-  EyeOff,
   Loader2,
   Paperclip,
   RotateCw,
@@ -17,16 +15,11 @@ import {
 import type { ChatAttachment, ChatMessage } from '../../types';
 import { useProjectChat } from '../../hooks/useProjectChat';
 import { CHAT_LIMITS, chatService, dayGroup, errorMessage, formatBytes, formatTime } from '../../services';
+import { ATTACHMENT_ACCEPT, validateNewAttachments } from '../../lib/attachments';
 import { ErrorBlock, Loading } from '../common/LoadStates';
 
 /** "tab" matches the project workspace Messages tab; "page" matches the central Messages page. */
 export type ChatThreadVariant = 'tab' | 'page';
-
-const HELD_COPY: Record<NonNullable<ChatMessage['heldReason']>, string> = {
-  contact_details: 'This looks like it shares contact details, so only you can see it for now. Our team will check it shortly.',
-  identity_reveal: 'This looks like it shares personal details, so only you can see it for now. Our team will check it shortly.',
-  screening_unavailable: 'We could not check this message automatically, so only you can see it for now. Our team will check it shortly.',
-};
 
 const STYLES: Record<
   ChatThreadVariant,
@@ -111,19 +104,15 @@ const Bubble: React.FC<{
   }
   const s = STYLES[variant];
   const own = m.isOwn;
-  const flagged = own && (m.status === 'held' || m.status === 'blocked');
+  const isHeld = own && (m.status === 'held' || m.status === 'in_review' || m.status === 'blocked');
   const pendingUpload = m.status === 'sending' || m.status === 'failed';
 
   const bubbleTone = own
-    ? flagged
-      ? 'bg-amber-50 dark:bg-amber-950/30 text-slate-900 dark:text-amber-100 border border-amber-200 dark:border-amber-900 rounded-tr-xs'
-      : 'bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white rounded-tr-xs shadow-[0_3px_12px_-2px_rgba(238,107,80,0.35)]'
+    ? 'bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white rounded-tr-xs shadow-[0_3px_12px_-2px_rgba(238,107,80,0.35)]'
     : s.other;
 
   const attachTone = own
-    ? flagged
-      ? 'border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300'
-      : 'border-white/20 text-orange-100'
+    ? 'border-white/20 text-orange-100'
     : 'border-stone-100 dark:border-zinc-800 text-[#EE6B50] dark:text-orange-400';
 
   return (
@@ -131,9 +120,11 @@ const Bubble: React.FC<{
       {!own && <RoleAvatar role={m.senderRole} label={m.senderLabel} className="w-8 h-8 mt-1" iconSize={14} />}
 
       <div className={`flex flex-col ${own ? 'items-end' : 'items-start'} max-w-[78%] min-w-0`}>
-        {!own && <span className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400 px-1 mb-1">{m.senderLabel}</span>}
+        {!own && <span className="text-[11px] font-semibold text-slate-600 dark:text-zinc-400 px-1 mb-1">{m.senderLabel}</span>}
         <div
-          className={`${s.bubble} rounded-2xl leading-relaxed whitespace-pre-wrap break-words ${bubbleTone} ${m.status === 'sending' ? 'opacity-70' : ''}`}
+          className={`${s.bubble} rounded-2xl leading-relaxed whitespace-pre-wrap break-words ${bubbleTone} ${
+            m.status === 'sending' ? 'opacity-70' : isHeld ? 'opacity-60' : ''
+          }`}
         >
           {m.body}
 
@@ -177,23 +168,11 @@ const Bubble: React.FC<{
           )}
           {m.status !== 'sending' && m.status !== 'failed' && <span>{formatTime(m.createdAt)}</span>}
           {own && m.status === 'sent' && <Check size={13} className="text-[#EE6B50]" aria-label="Sent" />}
-          {own && m.status === 'in_review' && (
-            <span className="flex items-center gap-1">
-              <Check size={12} className="text-slate-400" aria-hidden="true" />
-              <Clock size={11} /> Being checked
-            </span>
-          )}
         </div>
 
-        {own && m.status === 'held' && (
-          <p className="flex items-start gap-1.5 text-[11px] text-amber-700 dark:text-amber-400 px-1 mt-0.5">
-            <EyeOff size={12} className="mt-0.5 shrink-0" />
-            <span>{HELD_COPY[m.heldReason ?? 'screening_unavailable']}</span>
-          </p>
-        )}
-        {own && m.status === 'blocked' && (
-          <p className="text-[11px] text-rose-600 dark:text-rose-400 px-1 mt-0.5">
-            This message was not delivered. Please keep contact details and payments inside AssignX.
+        {isHeld && (
+          <p className="text-xs italic text-slate-500 dark:text-zinc-400 px-1 mt-0.5">
+            This message is being reviewed.
           </p>
         )}
       </div>
@@ -259,9 +238,10 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
   const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);
     if (fileRef.current) fileRef.current.value = '';
-    const all = [...files, ...picked].slice(0, CHAT_LIMITS.maxAttachments);
-    if (files.length + picked.length > CHAT_LIMITS.maxAttachments) setLocalError(`You can attach up to ${CHAT_LIMITS.maxAttachments} files.`);
-    setFiles(all);
+    const existingBytes = files.reduce((sum, f) => sum + f.size, 0);
+    const { accepted, error } = validateNewAttachments(picked, files.length, existingBytes);
+    setLocalError(error);
+    if (accepted.length) setFiles((prev) => [...prev, ...accepted]);
   };
 
   const shownError = localError ?? (chat.state === 'ready' ? chat.error : null);
@@ -400,14 +380,14 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
             )}
 
             <div className="flex items-center gap-2 px-1">
-              <input ref={fileRef} type="file" multiple className="hidden" onChange={pick} />
+              <input ref={fileRef} type="file" multiple accept={ATTACHMENT_ACCEPT} className="hidden" onChange={pick} />
               <button
                 type="button"
                 aria-label="Attach files"
                 title="Attach file"
                 disabled={chat.state !== 'ready'}
                 onClick={() => fileRef.current?.click()}
-                className={`p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-zinc-300 ${s.attachHover} dark:hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none`}
+                className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-700 dark:hover:text-zinc-300 ${s.attachHover} dark:hover:bg-zinc-800 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none`}
               >
                 <Paperclip size={18} />
               </button>
@@ -423,7 +403,11 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
                 disabled={chat.state !== 'ready'}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  const isCoarsePointer =
+                    typeof window !== 'undefined' &&
+                    typeof window.matchMedia === 'function' &&
+                    window.matchMedia('(pointer: coarse)').matches;
+                  if (!isCoarsePointer && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     submit();
                   }
@@ -436,16 +420,12 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
                 type="submit"
                 aria-label="Send"
                 disabled={chat.state !== 'ready' || !text.trim()}
-                className="p-2.5 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] hover:brightness-105 active:scale-98 text-white disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer shadow-xs"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] hover:brightness-105 active:scale-98 text-white disabled:opacity-40 disabled:pointer-events-none transition-all cursor-pointer shadow-xs"
               >
                 <Send size={15} />
               </button>
             </div>
           </form>
-          <p className="flex items-center gap-1.5 text-[10.5px] text-slate-400 dark:text-zinc-500 mt-1.5 px-2">
-            <Shield size={11} className="text-[#EE6B50] dark:text-orange-400 shrink-0" />
-            <span>Keep phone numbers, emails and payments inside AssignX. Messages that share them are held for review.</span>
-          </p>
         </div>
       )}
     </div>

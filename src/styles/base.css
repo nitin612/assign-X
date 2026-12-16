@@ -101,3 +101,33 @@ input, textarea, select {
   background: #FDE68A;
   color: #0F172A;
 }
+
+/* Visible keyboard focus ring (WCAG 2.1 AA, NFR-033) */
+:focus-visible {
+  outline: 2px solid #EE6B50;
+  outline-offset: 2px;
+}
+
+@keyframes otp-shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-6px); }
+  40%, 80% { transform: translateX(6px); }
+}
+
+.animate-otp-shake {
+  animation: otp-shake 280ms ease-in-out;
+}
+
+/* Reduced motion support (FR-MK-008, NFR-038, AC-30) */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

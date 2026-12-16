@@ -4,10 +4,13 @@ import { apiClient } from './apiClient';
 import { mapChatMessage } from './mappers';
 import type { ApiChatAttachment, ApiChatMessage, ApiChatMeta, ApiMessagePage } from './types';
 
+import { ATTACHMENT_LIMITS } from '../lib/attachments';
+
 export const CHAT_LIMITS = {
   maxBodyLength: 4000,
-  maxAttachments: 10,
-  maxAttachmentBytes: 50 * 1024 * 1024,
+  maxAttachments: ATTACHMENT_LIMITS.maxFiles,
+  maxAttachmentBytes: ATTACHMENT_LIMITS.maxFileBytes,
+  maxTotalAttachmentBytes: ATTACHMENT_LIMITS.maxTotalBytes,
   pageSize: 50,
 } as const;
 

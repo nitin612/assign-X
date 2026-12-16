@@ -5,7 +5,7 @@ import React from 'react';
 import type { Project, ProjectStatus, WorkCategory } from '../../types';
 import { useNavigation } from '../../context/NavigationContext';
 import { projectPath } from '../../lib/openProject';
-import { categoryLabel, describeTimeline, formatDate, formatMoney, STATUS_LABEL, STATUS_TONE } from '../../services';
+import { categoryLabel, describeTimeline, formatDate, formatMoney, relativeTime, STATUS_LABEL, STATUS_TONE } from '../../services';
 import type { StatusTone } from '../../services/mappers';
 import { CategoryIcon } from '../common/CategoryIcon';
 import { AlertCircle, ArrowRight, Calendar, CheckCircle2, Paperclip, ReceiptText, ShieldCheck } from 'lucide-react';
@@ -65,9 +65,9 @@ const NEXT_STEP: Record<ProjectStatus, string> = {
 };
 
 const ACTION: Partial<Record<ProjectStatus, string>> = {
-  DRAFT: 'Finish and send this draft',
-  AWAITING_PAYMENT: 'Review your quote',
-  DELIVERED: 'Check the delivered work',
+  DRAFT: 'Finish draft',
+  AWAITING_PAYMENT: 'Pay now',
+  DELIVERED: 'Review',
 };
 
 export const ProjectCard: React.FC<ProjectCardProps> = ({ project, onOpen }) => {
@@ -114,8 +114,11 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({ project, onOpen }) => 
             {project.title}
           </h3>
           {project.projectCode && (
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 shrink-0">
-              {project.projectCode}
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 shrink-0">
+              {project.unreadCount > 0 && (
+                <span className="w-2 h-2 rounded-full bg-[#EE6B50]" aria-label="Unread messages" title="Unread messages" />
+              )}
+              <span>{project.projectCode}</span>
             </span>
           )}
         </div>
@@ -136,7 +139,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({ project, onOpen }) => 
 
           <div className="flex items-center gap-1 bg-slate-50 dark:bg-zinc-800/50 px-2 py-1 rounded-md">
             <Calendar size={11} />
-            <span>{isDraft ? `Saved ${formatDate(project.updatedAt)}` : describeTimeline(project)}</span>
+            <span>{isDraft ? `Saved ${formatDate(project.updatedAt)}` : `${describeTimeline(project)} · ${relativeTime(project.updatedAt)}`}</span>
           </div>
 
           {project.attachments.length > 0 && (
@@ -205,7 +208,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({ project, onOpen }) => 
             open();
           }}
         >
-          <span>{isDraft ? 'Continue Draft' : 'View Request'}</span>
+          <span>{isDraft ? 'Continue draft' : action ?? 'View'}</span>
           <ArrowRight size={13} />
         </button>
       </div>
