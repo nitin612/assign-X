@@ -1,8 +1,9 @@
 /* Profile, notification preferences, sessions, and account deletion. Saved payment methods are not used (Razorpay handles card data). */
-import type { UserProfile } from '../types';
+import type { LoginEvent, SessionItem, UserProfile } from '../types';
 import { apiClient } from './apiClient';
-import { mapUser } from './mappers';
+import { mapLoginEvent, mapSession, mapUser } from './mappers';
 import type {
+  ApiAccountDeleteResponse,
   ApiCompany,
   ApiCreditsSummary,
   ApiLoginHistoryItem,
@@ -12,6 +13,24 @@ import type {
   CompanyPayload,
   PersonalInfoPayload,
 } from './types';
+
+/** Keeps the rows the app can read; one bad row never breaks the list. */
+function readRows<T, R>(rows: unknown, map: (row: T) => R, isRow: (row: unknown) => boolean): R[] {
+  if (!Array.isArray(rows)) return [];
+  const out: R[] = [];
+  for (const row of rows) {
+    if (!isRow(row)) continue;
+    try {
+      out.push(map(row as T));
+    } catch {
+      /* skip the row */
+    }
+  }
+  return out;
+}
+
+const hasId = (row: unknown): boolean =>
+  typeof row === 'object' && row !== null && typeof (row as { id?: unknown }).id === 'string';
 
 export const userService = {
   /**
@@ -35,9 +54,9 @@ export const userService = {
     await apiClient.put('/users/me/company', payload);
   },
 
-  async getSessions(): Promise<ApiSession[]> {
+  async getSessions(): Promise<SessionItem[]> {
     const res = await apiClient.get<ApiSession[]>('/users/me/sessions');
-    return Array.isArray(res) ? res : [];
+    return readRows<ApiSession, SessionItem>(res, mapSession, hasId);
   },
 
   async revokeSession(sessionId: string): Promise<void> {
@@ -53,16 +72,30 @@ export const userService = {
     return res.preferences;
   },
 
-  async getLoginHistory(): Promise<ApiLoginHistoryItem[]> {
-    const res = await apiClient.get<ApiLoginHistoryItem[]>('/users/me/login-history');
-    return Array.isArray(res) ? res : [];
+  /** AUTH-004 (not built yet). */
+  async getLoginHistory(): Promise<LoginEvent[]> {
+    const res = await apiClient.get<ApiLoginHistoryItem[]>('/users/me/login-history?limit=20');
+    return readRows<ApiLoginHistoryItem, LoginEvent>(res, mapLoginEvent, (row) => hasId(row) && typeof (row as { at?: unknown }).at === 'string');
   },
 
-  async deleteAccount(): Promise<void> {
-    await apiClient.delete('/users/me');
+  /** ACC-002 (not built yet). Soft delete with a 30-day hard delete; 422 ACTIVE_PROJECTS when blocked. */
+  async deleteAccount(): Promise<ApiAccountDeleteResponse> {
+    return apiClient.post<ApiAccountDeleteResponse>('/users/me/delete', { confirmation: 'DELETE' });
   },
 
+  /** CR-001 (not built yet). Every amount is INR paise. */
   async getCredits(): Promise<ApiCreditsSummary> {
-    return apiClient.get<ApiCreditsSummary>('/credits');
+    const res = await apiClient.get<ApiCreditsSummary>('/credits');
+    return {
+      balanceInrMinor: typeof res?.balanceInrMinor === 'number' ? res.balanceInrMinor : 0,
+      displayBalance: res?.displayBalance,
+      referral: {
+        code: typeof res?.referral?.code === 'string' ? res.referral.code : '',
+        link: typeof res?.referral?.link === 'string' ? res.referral.link : '',
+        rewardInrMinor: res?.referral?.rewardInrMinor,
+      },
+      earned: readRows(res?.earned, (r: ApiCreditsSummary['earned'][number]) => r, (r) => hasId(r) && typeof (r as { amountInrMinor?: unknown }).amountInrMinor === 'number'),
+      redeemed: readRows(res?.redeemed, (r: ApiCreditsSummary['redeemed'][number]) => r, (r) => hasId(r) && typeof (r as { amountInrMinor?: unknown }).amountInrMinor === 'number'),
+    };
   },
 };

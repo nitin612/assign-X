@@ -42,6 +42,13 @@ export type PrdProjectStatus =
   | 'completed'
   | 'cancelled';
 
+/** Prisma `ClientSegment` (be/prisma/schema.prisma:26-31). */
+export type ApiClientSegment = 'INDIVIDUAL' | 'BUSINESS' | 'AGENCY' | 'OTHER';
+
+/**
+ * The user as `sanitizeUser` / `toSafeUser` send it (be auth.service.ts:723, users.service.ts:22).
+ * Segment and business name live on the nested `clientProfile` today. ACC-001 flattens them.
+ */
 export interface ApiUser {
   id: string;
   email: string;
@@ -50,14 +57,23 @@ export interface ApiUser {
   firstName?: string | null;
   lastName?: string | null;
   phoneE164?: string | null;
+  whatsappE164?: string | null;
   dateOfBirth?: string | null;
-  segment?: 'individual' | 'business' | 'agency' | 'other' | string | null;
+  /** ACC-001 flat field (uppercase enum). */
+  segment?: ApiClientSegment | string | null;
   businessName?: string | null;
   gstin?: string | null;
+  currency?: string | null;
   avatarUrl?: string | null;
   timezone?: string | null;
   status?: string;
   createdAt?: string;
+  clientProfile?: {
+    segment?: ApiClientSegment | string | null;
+    businessName?: string | null;
+    gstin?: string | null;
+    currency?: string | null;
+  } | null;
 }
 
 export interface ApiTokens {
@@ -72,11 +88,23 @@ export interface ApiAuthSuccess extends Partial<ApiTokens> {
   user: ApiUser;
 }
 
+/**
+ * POST /auth/verify-code. Today (be auth.service.ts:299-323): an existing account gets tokens plus `user`;
+ * a new email gets `{ verified, userExists: false, email, message }`. It never sends a 2FA challenge.
+ * AUTH-002 adds `signupToken` and `expiresInSeconds` for a new email.
+ */
 export type ApiVerifyCodeResponse =
-  | (ApiAuthSuccess & { verified: true; userExists: true; requires2FA?: false })
-  | { verified: true; userExists: true; requires2FA: true; tempToken?: string; email?: string; message?: string }
-  | { verified: true; userExists: false; email: string; message?: string };
+  | (Partial<ApiTokens> & { verified: true; userExists: true; user: ApiUser; message?: string })
+  | {
+      verified: true;
+      userExists: false;
+      email?: string;
+      signupToken?: string;
+      expiresInSeconds?: number;
+      message?: string;
+    };
 
+/** What the sign-up forms collect. The service turns it into the backend shape. */
 export interface RegisterPayload {
   email: string;
   fullName: string;
@@ -85,22 +113,64 @@ export interface RegisterPayload {
   segment?: 'individual' | 'business' | 'agency' | 'other';
   businessName?: string;
   acquisitionSource?: string;
+  notOnWhatsapp?: boolean;
+  timezone?: string;
 }
 
-export interface CheckIdentityResponse {
-  exists: boolean;
-  role?: ApiRole | string;
-  conflict?: boolean;
-  sameSurface?: boolean;
+/**
+ * Body of POST /auth/register today: only fields `RegisterDto` declares (be register.dto.ts).
+ * `password` is required there (AXN-02), and the app does not send one.
+ */
+export interface ApiRegisterBody {
+  email: string;
+  fullName: string;
+  phoneE164: string;
+  dateOfBirth: string;
+  segment?: ApiClientSegment;
+  businessName?: string;
+  acquisitionSource?: string;
+}
+
+/** Body of POST /auth/signup (AUTH-002, not built yet). The email comes from the signup token. */
+export interface ApiSignupBody {
+  fullName: string;
+  phoneE164: string;
+  whatsappE164?: string;
+  dateOfBirth: string;
+  timezone?: string;
+  termsVersion: string;
+  privacyVersion: string;
+}
+
+/**
+ * POST /auth/check-identity. Today (be auth.service.ts:541-553): `{ available, registeredRole?, message }`.
+ * AUTH-002 item 6 replaces `registeredRole` with `reason`.
+ */
+export interface ApiCheckIdentityResponse {
+  available: boolean;
+  registeredRole?: ApiRole | string;
+  reason?: 'cross_surface' | 'same_surface' | string;
   message?: string;
 }
 
+/** The app's reading of a check-identity answer. */
+export interface IdentityCheck {
+  /** Registered on another surface (doer or staff): AssignX sign-up and sign-in must stop. */
+  conflict: boolean;
+  /** Already an AssignX client account. */
+  existingClient: boolean;
+}
+
+/**
+ * GET /users/me/login-history (AUTH-004, not built yet). The ticket lists the columns
+ * `at, ip, user_agent, method, success`; the app reads them in camelCase.
+ */
 export interface ApiLoginHistoryItem {
   id: string;
-  device?: string | null;
-  location?: string | null;
-  ipAddress?: string | null;
-  createdAt: string;
+  at: string;
+  ip?: string | null;
+  userAgent?: string | null;
+  method?: 'otp' | 'password' | 'google' | string | null;
   success?: boolean;
 }
 
@@ -138,12 +208,19 @@ export interface ApiNotificationPreferences {
   whatsappOptIn: boolean;
 }
 
+/**
+ * GET /users/me/sessions. Today (be users.service.ts:231-250): `{ id, userAgent, ipAddress, createdAt,
+ * expiresAt, isCurrent, device, location }`, where `device` and `location` are made-up text when the
+ * user agent or IP is missing (FND-008). AUTH-004 sends a real `device`, `ip` and `lastUsedAt`.
+ */
 export interface ApiSession {
   id: string;
   device?: string | null;
   location?: string | null;
   userAgent?: string | null;
   ipAddress?: string | null;
+  ip?: string | null;
+  lastUsedAt?: string | null;
   createdAt: string;
   expiresAt?: string;
   isCurrent?: boolean;
@@ -161,6 +238,8 @@ export interface ApiNotification {
   projectId?: string | null;
   projectTitle?: string | null;
   actionRoute?: string | null;
+  /** NT-001 adds `deepLink` (`/projects/:id`) next to `actionRoute`. */
+  deepLink?: string | null;
   isRead: boolean;
   createdAt: string;
 }
@@ -293,7 +372,6 @@ export interface CreateWorkRequestPayload {
   attachments?: AttachmentInput[];
   preferredTech?: string;
   additionalNotes?: string;
-  urgency?: 'standard' | 'express' | 'urgent';
   timelineType?: 'asap' | 'deadline' | 'flexible';
   deadlineDate?: string;
   deadlineText?: string;
@@ -302,35 +380,278 @@ export interface CreateWorkRequestPayload {
 
 export type UpdateDraftPayload = Partial<Omit<CreateWorkRequestPayload, 'isDraft'>> & { submit?: boolean };
 
-export interface ApiPublicContactPayload {
-  name: string;
-  email: string;
-  subject: string;
-  message: string;
-  projectId?: string;
-  attachmentIds?: string[];
-}
+/* ---------- Ticket contracts (be documentation/backend-audit/backend-tickets.md) ---------- */
+/* None of these endpoints exist at backend 546768d. Shapes are copied from the tickets. */
 
-export interface ApiPaymentIntentResponse {
-  orderId: string;
+export interface ApiMoney {
   amountMinor: number;
   currency: string;
-  keyId: string;
-  creditsAppliedInr?: number;
 }
 
+/** SUP-002 subject slugs for brand `assignx`. */
+export type ApiContactSubject =
+  | 'general'
+  | 'existing_project'
+  | 'billing'
+  | 'refund_request'
+  | 'report_problem'
+  | 'partnership'
+  | 'press'
+  | 'other';
+
+/** SUP-002 `POST /public/contact` body. `website` is the honeypot and is always empty. */
+export interface ApiPublicContactPayload {
+  brand: 'assignx';
+  name: string;
+  email: string;
+  subject: ApiContactSubject;
+  message: string;
+  projectId: string | null;
+  website: '';
+}
+
+/** SUP-002 success. */
+export interface ApiPublicContactResponse {
+  reference: string;
+  message?: string;
+}
+
+/** PAY-001 `POST /projects/:id/payment-intent` body. The amount is never sent. */
+export interface ApiPaymentIntentBody {
+  applyCredits: boolean;
+  creditsInrMinor?: number;
+  billing?: { gstin?: string; businessName?: string; address?: string; state?: string };
+}
+
+/** PAY-001 success (201). */
+export interface ApiPaymentIntentResponse {
+  razorpay: {
+    keyId: string;
+    orderId: string;
+    amountMinor: number;
+    currency: string;
+    name?: string;
+    description?: string;
+    prefill?: { email?: string; contact?: string };
+  };
+  breakdown?: {
+    quoteMinor: number;
+    creditsAppliedMinor: number;
+    creditsAppliedInrMinor: number;
+    payableMinor: number;
+    currency: string;
+  };
+  expiresAt?: string;
+}
+
+/** PAY-004 `GET /projects/:id/payment-status?orderId=`. */
+export interface ApiPaymentStatusResponse {
+  status: 'confirming' | 'paid' | 'failed';
+  projectStatus?: PrdProjectStatus | string;
+}
+
+/** PAY-003 `GET /projects/:id/invoice`. */
+export interface ApiInvoiceResponse {
+  id: string;
+  number: string;
+  issuedAt?: string;
+  url: string;
+  expiresAt?: string;
+  creditNotes?: { number: string; url: string }[];
+}
+
+/** CR-001 `GET /credits`. Every amount is INR paise. */
 export interface ApiCreditsSummary {
-  balanceInr: number;
-  referralCode: string;
-  referralUrl: string;
-  history: {
-    id: string;
-    type: 'earned' | 'redeemed' | 'refunded';
-    amountInr: number;
-    reason: string;
-    projectCode?: string;
-    createdAt: string;
-  }[];
+  balanceInrMinor: number;
+  displayBalance?: ApiMoney;
+  referral: { code: string; link: string; rewardInrMinor?: number };
+  earned: { id: string; amountInrMinor: number; reason: string; createdAt: string }[];
+  redeemed: { id: string; amountInrMinor: number; projectCode?: string | null; createdAt: string }[];
+}
+
+/** ACC-002 `POST /users/me/delete` success (202). */
+export interface ApiAccountDeleteResponse {
+  scheduledHardDeleteAt: string;
+}
+
+/** PRJ-002 filter values. `in_progress` also covers awaiting_quote and in_review. */
+export type ApiProjectListFilter =
+  | 'all'
+  | 'awaiting_payment'
+  | 'in_progress'
+  | 'ready_for_approval'
+  | 'completed'
+  | 'cancelled';
+
+/** PRJ-002 list item. */
+export interface ApiProjectListItem {
+  id: string;
+  code: string;
+  title: string;
+  category: { slug: string; name?: string } | null;
+  status: PrdProjectStatus | string;
+  statusLabel?: string;
+  quote: ApiMoney | null;
+  deadlineUtc?: string | null;
+  updatedAt: string;
+  createdAt: string;
+  hasUnread?: boolean;
+  quickAction?: 'view' | 'pay_now' | 'review' | string;
+  actionRequired?: boolean;
+}
+
+/** PRJ-002 `GET /projects?filter=&q=&page=&pageSize=`. */
+export interface ApiProjectListResponse {
+  attention: { quotesAwaitingPayment: number; deliveriesAwaitingApproval: number };
+  items: ApiProjectListItem[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+export interface ApiProjectFile {
+  id: string;
+  fileName: string;
+  sizeBytes?: number;
+  mimeType?: string;
+  scanStatus?: string;
+  downloadable?: boolean;
+  previewable?: boolean;
+  uploadedBy?: 'you' | 'coordinator' | string;
+  createdAt?: string;
+  postedAt?: string;
+}
+
+/** PRJ-003 `GET /projects/:idOrCode` (client view). Blocks that do not apply are null. */
+export interface ApiClientProject {
+  id: string;
+  code: string;
+  title: string;
+  status: PrdProjectStatus | string;
+  statusLabel?: string;
+  category: { slug: string; name?: string; liveProgress?: 'viewer' | 'snapshots' | string } | null;
+  brief: {
+    description: string;
+    extraNotes?: string | null;
+    answers?: { key: string; label: string; value: unknown }[];
+    urgency?: 'STANDARD' | 'EXPRESS' | 'URGENT' | string | null;
+    urgencyLabel?: string | null;
+    deadlineUtc?: string | null;
+    attachments?: ApiProjectFile[];
+  } | null;
+  quote: {
+    amountMinor: number;
+    currency: string;
+    deliveryDurationHours?: number | null;
+    deliveryCommitmentUtc?: string | null;
+    note?: string | null;
+    expiresAt?: string | null;
+    expired?: boolean;
+    version?: number;
+    credits?: { availableInrMinor: number; maxApplicableMinor: number; maxApplicableCurrency?: string } | null;
+  } | null;
+  payment: {
+    amountPaidMinor: number;
+    currency: string;
+    creditsAppliedInrMinor?: number;
+    paidAt?: string;
+    invoice?: { id: string; number: string; downloadable?: boolean } | null;
+  } | null;
+  progress: {
+    percent?: number | null;
+    label?: string | null;
+    updatedAt?: string | null;
+    mechanism?: 'viewer' | 'snapshots' | string;
+  } | null;
+  delivery: {
+    deliveredAt?: string;
+    note?: string | null;
+    deliverables?: ApiProjectFile[];
+    qualityReport?: { id: string; fileName: string } | null;
+  } | null;
+  completion: { approvedAt?: string; ratingGiven?: boolean } | null;
+  cancellation: {
+    cancelledAt?: string;
+    reason?: string;
+    refund?: { status: string; amountMinor: number; currency: string } | null;
+  } | null;
+  experts?: { label: string; ref?: string }[];
+  allowedActions?: string[];
+  revisions?: { used: number; free: number; remainingFree: number };
+  flags?: { used: number; max: number };
+  hasUnread?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** PRJ-004 success: a partial project, never the full detail. */
+export interface ApiCancelResponse {
+  id: string;
+  status: PrdProjectStatus | string;
+  statusLabel?: string;
+  cancelledAt?: string;
+}
+
+/** PRJ-005 success. */
+export interface ApiApproveResponse {
+  id: string;
+  status: PrdProjectStatus | string;
+  statusLabel?: string;
+  approvedAt?: string;
+  redirect?: string;
+  ratingPrompt?: { coordinator?: boolean; experts?: { label: string; ref: string }[] };
+}
+
+/** PRJ-006 revision success. */
+export interface ApiRevisionResponse {
+  status: PrdProjectStatus | string;
+  revisions: { used: number; free: number; remainingFree: number };
+}
+
+/** PRJ-006 paid change request success (201). */
+export interface ApiChangeRequestResponse {
+  changeRequestId: string;
+  status: string;
+  message?: string;
+}
+
+/** PRJ-007 reason slugs. */
+export type ApiFlagReason = 'taking_too_long' | 'quality_concern' | 'communication' | 'not_what_i_asked' | 'other';
+
+/** PRJ-007 success (201). */
+export interface ApiFlagResponse {
+  flagNumber: number;
+  flags: { used: number; max: number };
+  message?: string;
+  supportRoute?: string | null;
+  ticket?: { reference: string };
+}
+
+/** PRJ-008 body. Either part may be left out. */
+export interface ApiRatingBody {
+  coordinator?: { stars: number; comment?: string | null };
+  experts?: { ref: string; stars: number; comment?: string | null }[];
+}
+
+/** PRJ-009 `GET /projects/:id/files`. */
+export interface ApiProjectFiles {
+  brief: ApiProjectFile[];
+  snapshots: ApiProjectFile[];
+  deliverables: ApiProjectFile[];
+  qualityReports: ApiProjectFile[];
+}
+
+/** PRJ-009 signed URL. */
+export interface ApiSignedUrl {
+  url: string;
+  expiresAt?: string;
+}
+
+/** PRJ-010 viewer. */
+export interface ApiViewerResponse {
+  html: string;
+  fetchedAt?: string;
+  stale?: boolean;
 }
 
 /* ---------- Chat ---------- */

@@ -3,20 +3,26 @@ import { CheckCircle2, Clock, Loader2, Mail, MessageCircle, Paperclip, X } from 
 import { PublicHeader } from '../components/common/PublicHeader';
 import { PublicFooter } from '../components/common/PublicFooter';
 import { useApp } from '../context/AppContext';
-import { ApiError, errorMessage, formatBytes, ticketService, workService } from '../services';
+import { ApiError, errorMessage, formatBytes, ticketService, type ApiContactSubject } from '../services';
 import { ATTACHMENT_ACCEPT, validateNewAttachments } from '../lib/attachments';
 import { track } from '../lib/analytics';
 
-const SUBJECT_OPTIONS = [
-  'General enquiry',
-  'Existing project',
-  'Billing',
-  'Refund request',
-  'Report a problem',
-  'Partnership',
-  'Press',
-  'Other',
-] as const;
+/** Labels shown to the client, with the SUP-002 subject slugs sent to the backend. */
+const SUBJECT_OPTIONS: { label: string; slug: ApiContactSubject }[] = [
+  { label: 'General enquiry', slug: 'general' },
+  { label: 'Existing project', slug: 'existing_project' },
+  { label: 'Billing', slug: 'billing' },
+  { label: 'Refund request', slug: 'refund_request' },
+  { label: 'Report a problem', slug: 'report_problem' },
+  { label: 'Partnership', slug: 'partnership' },
+  { label: 'Press', slug: 'press' },
+  { label: 'Other', slug: 'other' },
+];
+
+/** Today's tickets have no reference number (SUP-001), so the first 8 characters of the id are shown. */
+function readableTicketRef(ticket: { id: string; reference?: string }): string {
+  return ticket.reference ?? `#${ticket.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+}
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -27,7 +33,7 @@ export const ContactPage: React.FC = () => {
   const [emailInput, setEmailInput] = useState<string | null>(null);
   const name = nameInput ?? currentUser?.fullName ?? '';
   const email = emailInput ?? currentUser?.email ?? '';
-  const [subject, setSubject] = useState<string>(SUBJECT_OPTIONS[0]);
+  const [subject, setSubject] = useState<ApiContactSubject>(SUBJECT_OPTIONS[0].slug);
   const [projectId, setProjectId] = useState('');
   const [message, setMessage] = useState('');
   const [attachment, setAttachment] = useState<File | null>(null);
@@ -73,40 +79,36 @@ export const ContactPage: React.FC = () => {
     }
 
     setSubmitting(true);
+    const subjectLabel = SUBJECT_OPTIONS.find((o) => o.slug === subject)?.label ?? 'Other';
     try {
-      let attachmentIds: string[] | undefined;
-      if (attachment && isLoggedIn) {
-        try {
-          const uploaded = await workService.uploadAttachment(attachment);
-          attachmentIds = [uploaded.attachment.id];
-        } catch {
-          /* public contact attachments require SUP-002 */
-        }
-      }
-
       if (isLoggedIn) {
+        // Signed in: today's POST /tickets works. It has no attachment field, so none is sent.
         const ticket = await ticketService.create({
-          subject: `${subject}: ${cleanName}`.slice(0, 120),
-          issueType: subject.toLowerCase().replace(/\s+/g, '_'),
+          subject: `${subjectLabel}: ${cleanName}`.slice(0, 120),
+          issueType: subject,
           description: cleanMsg,
           projectId: projectId || undefined,
         });
-        setTicketRef(ticket.reference ?? ticket.id);
+        setTicketRef(readableTicketRef(ticket));
       } else {
-        const res = await ticketService.submitPublicContact({
-          name: cleanName,
-          email: cleanEmail,
-          subject,
-          message: cleanMsg,
-          projectId: projectId || undefined,
-          attachmentIds,
-        });
+        const res = await ticketService.submitPublicContact(
+          {
+            brand: 'assignx',
+            name: cleanName,
+            email: cleanEmail,
+            subject,
+            message: cleanMsg,
+            projectId: null,
+            website: '',
+          },
+          attachment,
+        );
         setTicketRef(res.reference);
       }
 
       track('ticket_created', {
-        category: subject.toLowerCase().replace(/\s+/g, '_'),
-        priority: subject === 'Refund request' ? 'high' : 'normal',
+        category: subject,
+        priority: subject === 'refund_request' ? 'high' : 'normal',
       });
 
       setDuplicateGuardActive(true);
@@ -269,12 +271,12 @@ export const ContactPage: React.FC = () => {
                       id="contact-subject"
                       value={subject}
                       disabled={submitting}
-                      onChange={(e) => setSubject(e.target.value)}
+                      onChange={(e) => setSubject(e.target.value as ApiContactSubject)}
                       className={inputCls}
                     >
                       {SUBJECT_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
+                        <option key={opt.slug} value={opt.slug}>
+                          {opt.label}
                         </option>
                       ))}
                     </select>
@@ -318,6 +320,7 @@ export const ContactPage: React.FC = () => {
                     />
                   </div>
 
+                  {!isLoggedIn && (
                   <div>
                     <label className="block text-xs font-semibold text-slate-800 dark:text-zinc-200 mb-1.5">
                       Optional attachment
@@ -346,6 +349,7 @@ export const ContactPage: React.FC = () => {
                       </label>
                     )}
                   </div>
+                  )}
 
                   <button
                     type="submit"

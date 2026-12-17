@@ -1,6 +1,9 @@
-/* Pay the quote in full via Razorpay checkout (PRD 14.1, 14.3). Never points clients to chat to pay. */
-import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Clock, CreditCard, Landmark, Loader2, ShieldCheck, Smartphone } from 'lucide-react';
+/*
+ * Pay the quote in full via Razorpay checkout (PRD 14.1, 14.3, PAY-001, PAY-004). Never points clients to chat to pay.
+ * After checkout succeeds the modal hands the order id to the project page, which shows the confirming state.
+ */
+import React, { useRef, useState } from 'react';
+import { CreditCard, Landmark, Loader2, ShieldCheck, Smartphone } from 'lucide-react';
 import type { Project } from '../../types';
 import { ApiError, errorMessage, formatDate, formatMoney, workService } from '../../services';
 import { Dialog } from '../common/Dialog';
@@ -11,9 +14,15 @@ interface PayQuoteModalProps {
   isOpen: boolean;
   onClose: () => void;
   onRefreshProject: () => void;
-  creditBalanceInr?: number;
+  /** Called after Razorpay reports success. The page keeps the confirming state (it survives a refresh). */
+  onCheckoutSuccess: (orderId: string) => void;
+  /** Credit balance in INR paise (CR-001 `balanceInrMinor`). Used only when PRJ-003 does not send `quote.credits`. */
+  creditBalanceInrMinor?: number;
   segment?: string;
 }
+
+/** Credits are INR only and cover at most 30% of a quote (PRD 14.4). */
+const CREDIT_CAP = 0.3;
 
 const RAZORPAY_SCRIPT_URL = 'https://checkout.razorpay.com/v1/checkout.js';
 let razorpayPromise: Promise<void> | null = null;
@@ -59,31 +68,27 @@ export const PayQuoteModal: React.FC<PayQuoteModalProps> = ({
   isOpen,
   onClose,
   onRefreshProject,
-  creditBalanceInr = 0,
+  onCheckoutSuccess,
+  creditBalanceInrMinor = 0,
   segment,
 }) => {
   const [applyCredits, setApplyCredits] = useState(false);
   const [gstin, setGstin] = useState('');
   const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [confirmTimedOut, setConfirmTimedOut] = useState(false);
   const [notConnected, setNotConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const keyRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    if (!confirming) return;
-    const timeout = window.setTimeout(() => {
-      setConfirmTimedOut(true);
-    }, 120_000);
-    return () => window.clearTimeout(timeout);
-  }, [confirming]);
-
   if (!project.quote) return null;
 
   const quoteMinor = project.quote.price.amountMinor;
-  const maxCreditMinor = Math.floor(quoteMinor * 0.3);
-  const creditMinor = applyCredits ? Math.min(creditBalanceInr, maxCreditMinor) : 0;
+  const currency = project.quote.price.currency;
+  // Credits are INR paise. They only apply to INR quotes; other currencies need a conversion the server owns (PAY-001).
+  const creditsUsable = currency === 'INR';
+  const availableCreditMinor = project.quote.credits?.availableInrMinor ?? creditBalanceInrMinor;
+  const maxCreditMinor = project.quote.credits?.maxApplicableMinor ?? Math.floor(quoteMinor * CREDIT_CAP);
+  const creditMinor = creditsUsable && applyCredits ? Math.min(availableCreditMinor, maxCreditMinor) : 0;
+  // An estimate for display. The server computes the real amount in `breakdown.payableMinor`.
   const payableMinor = Math.max(0, quoteMinor - creditMinor);
   const showGstin = segment === 'business' || segment === 'agency';
 
@@ -95,7 +100,7 @@ export const PayQuoteModal: React.FC<PayQuoteModalProps> = ({
 
     track('payment_started', {
       amount_band: amountBand(payableMinor),
-      currency: 'INR',
+      currency,
       credits_applied: creditMinor > 0,
     });
 
@@ -106,11 +111,21 @@ export const PayQuoteModal: React.FC<PayQuoteModalProps> = ({
         keyRef.current =
           typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `pay-${Date.now()}`;
       }
-      const intent = await workService.createPaymentIntent(project.id, {
-        applyCredits: creditMinor > 0,
-        gstin: showGstin && gstin.trim() ? gstin.trim().toUpperCase() : undefined,
-        idempotencyKey: keyRef.current,
-      });
+      const cleanGstin = showGstin ? gstin.trim().toUpperCase() : '';
+      const intent = await workService.createPaymentIntent(
+        project.id,
+        {
+          applyCredits: creditMinor > 0,
+          ...(creditMinor > 0 ? { creditsInrMinor: creditMinor } : {}),
+          ...(cleanGstin ? { billing: { gstin: cleanGstin } } : {}),
+        },
+        keyRef.current,
+      );
+      const order = intent?.razorpay;
+      if (!order || typeof order.orderId !== 'string' || typeof order.keyId !== 'string') {
+        setError('We could not start the payment. Please try again.');
+        return;
+      }
 
       const RazorpayCtor = (window as unknown as { Razorpay?: new (opts: Record<string, unknown>) => { open: () => void } }).Razorpay;
       if (!RazorpayCtor) {
@@ -119,24 +134,35 @@ export const PayQuoteModal: React.FC<PayQuoteModalProps> = ({
       }
 
       const rzp = new RazorpayCtor({
-        key: intent.keyId,
-        amount: intent.amountMinor,
-        currency: intent.currency,
-        order_id: intent.orderId,
-        name: 'AssignX',
-        description: `${project.projectCode} - ${project.title}`,
-        handler: () => {
-          // Never advance status from client success alone (PRD 14.3 RULE): enter confirming state until webhook arrives.
-          setConfirmTimedOut(false);
-          setConfirming(true);
-          onRefreshProject();
+        key: order.keyId,
+        amount: order.amountMinor,
+        currency: order.currency,
+        order_id: order.orderId,
+        name: order.name ?? 'AssignX',
+        description: order.description ?? `${project.projectCode} - ${project.title}`,
+        ...(order.prefill ? { prefill: order.prefill } : {}),
+        handler: (response: { razorpay_payment_id?: string; razorpay_signature?: string }) => {
+          // Never advance status from checkout success alone (PRD 14.3). The server confirms the payment.
+          if (response?.razorpay_payment_id && response.razorpay_signature) {
+            workService
+              .reportPaymentSuccess(project.id, order.orderId, {
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+              })
+              .catch(() => undefined); // the server's own confirmation does not depend on this report
+          }
+          keyRef.current = null;
+          onCheckoutSuccess(order.orderId);
         },
       });
       rzp.open();
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
+      if (err instanceof ApiError && err.code === 'ALREADY_PAID') {
         onRefreshProject();
-        setError(errorMessage(err, 'Project state changed. Refreshing details.'));
+        setError('This quote is already paid. Refreshing your project.');
+      } else if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
+        onRefreshProject();
+        setError(errorMessage(err, 'This project changed. Refreshing details.'));
       } else if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
         setNotConnected(true);
       } else if (err instanceof Error && !(err instanceof ApiError)) {
@@ -159,39 +185,11 @@ export const PayQuoteModal: React.FC<PayQuoteModalProps> = ({
         {project.projectCode} · {project.title}
       </p>
 
-      {confirming ? (
-        <div className="mt-5 p-5 rounded-2xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-center space-y-3">
-          {confirmTimedOut ? (
-            <>
-              <Clock className="w-8 h-8 text-amber-500 mx-auto" />
-              <h3 className="text-base font-bold text-slate-950 dark:text-white">Still confirming payment</h3>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400">
-                Your payment confirmation is taking a little longer than usual. Your project will switch to In progress automatically as soon as the payment webhook arrives.
-              </p>
-              <button
-                type="button"
-                onClick={onRefreshProject}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold cursor-pointer"
-              >
-                Check status now
-              </button>
-            </>
-          ) : (
-            <>
-              <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
-              <h3 className="text-base font-bold text-slate-950 dark:text-white">Confirming payment</h3>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400">
-                Waiting for verified Razorpay webhook confirmation. Work begins as soon as payment is confirmed.
-              </p>
-            </>
-          )}
-        </div>
-      ) : (
         <div className="mt-5 space-y-4">
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 space-y-2">
             <div className="flex items-baseline justify-between gap-4">
               <span className="text-xs text-slate-600 dark:text-zinc-400">Fixed quote</span>
-              <span className="text-lg font-bold text-slate-950 dark:text-white">{formatMoney(quoteMinor)}</span>
+              <span className="text-lg font-bold text-slate-950 dark:text-white">{formatMoney(quoteMinor, currency)}</span>
             </div>
             {project.quote.deliveryDurationHours && (
               <div className="flex items-baseline justify-between gap-4 text-xs">
@@ -212,25 +210,25 @@ export const PayQuoteModal: React.FC<PayQuoteModalProps> = ({
             {creditMinor > 0 && (
               <div className="flex items-baseline justify-between gap-4 text-xs text-emerald-700 dark:text-emerald-400">
                 <span>Credits applied (up to 30%)</span>
-                <span className="font-semibold">-{formatMoney(creditMinor)}</span>
+                <span className="font-semibold">-{formatMoney(creditMinor, 'INR')}</span>
               </div>
             )}
             <div className="pt-2 border-t border-slate-200 dark:border-zinc-800 flex items-baseline justify-between gap-4">
               <span className="text-xs font-semibold text-slate-900 dark:text-white">Total due now</span>
               <span className="text-xl font-extrabold text-[#D95236] dark:text-[#FA795C]">
-                {formatMoney(payableMinor)}
+                {formatMoney(payableMinor, currency)}
               </span>
             </div>
           </div>
 
-          {creditBalanceInr > 0 && (
+          {creditsUsable && availableCreditMinor > 0 && (
             <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 cursor-pointer">
               <div>
                 <span className="block text-xs font-semibold text-slate-900 dark:text-white">
                   Apply referral credits
                 </span>
                 <span className="block text-xs text-slate-500 dark:text-zinc-400">
-                  Available: {formatMoney(creditBalanceInr)} (max 30% of quote)
+                  Available: {formatMoney(availableCreditMinor, 'INR')} (up to 30% of the quote)
                 </span>
               </div>
               <input
@@ -284,7 +282,7 @@ export const PayQuoteModal: React.FC<PayQuoteModalProps> = ({
 
           {notConnected && (
             <div role="status" className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200">
-              Online Razorpay checkout is not available yet.
+              Online payment is not available yet. Please try again later.
             </div>
           )}
 
@@ -316,11 +314,10 @@ export const PayQuoteModal: React.FC<PayQuoteModalProps> = ({
               onClick={() => void handlePayNow()}
               className="min-h-[44px] px-5 py-2 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 hover:brightness-105 disabled:opacity-50 cursor-pointer"
             >
-              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <span>Pay {formatMoney(payableMinor)}</span>}
+              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <span>Pay {formatMoney(payableMinor, currency)}</span>}
             </button>
           </div>
         </div>
-      )}
     </Dialog>
   );
 };

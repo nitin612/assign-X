@@ -1,8 +1,8 @@
-/* Approve delivery confirmation sheet (PRD 9.4: irreversible, completes project, releases payout). */
-import React, { useState } from 'react';
+/* Approve delivery confirmation sheet (PRD 9.4, PRJ-005: irreversible, completes the project). */
+import React, { useRef, useState } from 'react';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import type { Project } from '../../types';
-import { ApiError, errorMessage, workService } from '../../services';
+import { ApiError, errorMessage, workService, type ApiApproveResponse } from '../../services';
 import { Dialog } from '../common/Dialog';
 import { track } from '../../lib/analytics';
 
@@ -10,7 +10,8 @@ interface ApproveDeliveryModalProps {
   project: Project;
   isOpen: boolean;
   onClose: () => void;
-  onApproved?: (updated: Project) => void;
+  /** PRJ-005 returns a partial project plus the rating prompt; the page merges it and refetches. */
+  onApproved?: (result: ApiApproveResponse) => void;
 }
 
 export const ApproveDeliveryModal: React.FC<ApproveDeliveryModalProps> = ({
@@ -22,6 +23,7 @@ export const ApproveDeliveryModal: React.FC<ApproveDeliveryModalProps> = ({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notConnected, setNotConnected] = useState(false);
+  const keyRef = useRef<string | null>(null);
 
   const handleConfirm = async () => {
     if (busy) return;
@@ -30,7 +32,10 @@ export const ApproveDeliveryModal: React.FC<ApproveDeliveryModalProps> = ({
     setNotConnected(false);
 
     try {
-      const updated = await workService.approveDelivery(project.id);
+      if (!keyRef.current) {
+        keyRef.current = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `approve-${Date.now()}`;
+      }
+      const result = await workService.approveDelivery(project.id, keyRef.current);
       const hoursSinceDelivery = project.deliveredAt
         ? Math.max(0, Math.round((Date.now() - new Date(project.deliveredAt).getTime()) / 3600_000))
         : 0;
@@ -38,7 +43,7 @@ export const ApproveDeliveryModal: React.FC<ApproveDeliveryModalProps> = ({
         hours_since_delivery: hoursSinceDelivery,
         revision_count: project.revisionCount,
       });
-      onApproved?.(updated);
+      onApproved?.(result);
       onClose();
     } catch (err) {
       if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
@@ -63,7 +68,7 @@ export const ApproveDeliveryModal: React.FC<ApproveDeliveryModalProps> = ({
             Approve delivery
           </h2>
           <p className="mt-1.5 text-sm text-slate-600 dark:text-zinc-300 leading-relaxed">
-            Approving completes the project and releases payment to your expert. Final deliverables will be unlocked immediately and this cannot be undone.
+            Approving completes the project and unlocks your final files straight away. This cannot be undone.
           </p>
         </div>
 

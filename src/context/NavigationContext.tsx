@@ -1,5 +1,5 @@
 /* Clean HTML5 Pathname Router for AssignX (No # signs) */
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { prefersReducedMotion } from '../lib/motion';
 import { getDeviceKind, track } from '../lib/analytics';
 
@@ -13,6 +13,8 @@ interface NavigationContextType {
   currentRoute: RouteInfo;
   routeState: Record<string, unknown> | null;
   navigate: (route: string, state?: Record<string, unknown> | null) => void;
+  /** Drops one-time route state (for example the hero prompt) once a page has read it. */
+  clearRouteState: () => void;
   goBack: () => void;
 }
 
@@ -105,8 +107,10 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     window.history.back();
   };
 
+  const clearRouteState = useCallback(() => setRouteState(null), []);
+
   return (
-    <NavigationContext.Provider value={{ currentRoute, routeState, navigate, goBack }}>
+    <NavigationContext.Provider value={{ currentRoute, routeState, navigate, clearRouteState, goBack }}>
       {children}
     </NavigationContext.Provider>
   );

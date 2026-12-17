@@ -658,6 +658,11 @@ export function resolvePrdCategorySlug(input: string | undefined | null): PrdCat
     'content writing': 'writing',
     'research and business': 'research',
     'something else': 'other',
+    // Config slugs planned by DM-001 / SUB-001 (it-software, writing-content, ...).
+    'it software': 'it',
+    'writing content': 'writing',
+    'creative media': 'creative',
+    'research business': 'research',
   };
   return alias[norm] ?? null;
 }

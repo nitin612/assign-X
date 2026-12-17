@@ -20,10 +20,10 @@ export interface Category {
   bgColor: string;
 }
 
-/** Money is always integer minor units (paise for INR). */
+/** Money is always integer minor units plus an ISO 4217 code. Quotes are INR only for now, but the code is kept. */
 export interface Money {
   amountMinor: number;
-  currency: 'INR';
+  currency: string;
 }
 
 export interface ProjectAttachment {
@@ -40,6 +40,16 @@ export interface Quote {
   expiresAt?: string;
   note?: string;
   deliveryDurationHours?: number;
+  /** Set only after payment (PRJ-003 `quote.deliveryCommitmentUtc`). */
+  deliveryCommitmentUtc?: string;
+  /** Credits that can go towards this quote (PRJ-003 `quote.credits`). INR paise. */
+  credits?: { availableInrMinor: number; maxApplicableMinor: number };
+}
+
+/** An expert slot the client can rate. `ref` is opaque (PRJ-005 / PRJ-008), never a doer id. */
+export interface ExpertRef {
+  label: string;
+  ref?: string;
 }
 
 export interface Project {
@@ -65,14 +75,20 @@ export interface Project {
   attachments: ProjectAttachment[];
   /** Present only once AssignX has quoted. Clients only ever see the total. */
   quote?: Quote;
-  creditsAppliedInr?: number;
+  /** Credits used on the payment, in INR paise (PRJ-003 `payment.creditsAppliedInrMinor`). */
+  creditsAppliedInrMinor?: number;
   invoiceNumber?: string;
+  /** Server-computed actions (PRJ-003). Undefined when the backend does not send them yet. */
+  allowedActions?: string[];
+  experts?: ExpertRef[];
   progressPercent?: number;
   progressLabel?: string;
   progressUpdatedAt?: string;
   flagCount: number;
+  flagsMax: number;
   revisionCount: number;
   unreadCount: number;
+  progressMechanism?: 'viewer' | 'snapshots';
   paidAt?: string;
   deliveredAt?: string;
   approvedAt?: string;
@@ -85,7 +101,7 @@ export interface Project {
 
 /* ---------- Chat ---------- */
 
-export type MessageStatus = 'sending' | 'sent' | 'in_review' | 'blocked' | 'held' | 'removed' | 'failed';
+export type MessageStatus = 'sending' | 'queued' | 'sent' | 'in_review' | 'blocked' | 'held' | 'removed' | 'failed';
 
 export interface ChatAttachment {
   id: string;
@@ -115,6 +131,7 @@ export interface ChatMessage {
 export interface UserProfile {
   id: string;
   email: string;
+  role?: string;
   fullName: string;
   firstName?: string;
   lastName?: string;
@@ -126,6 +143,24 @@ export interface UserProfile {
   avatarUrl?: string;
   timezone?: string;
   createdAt?: string;
+}
+
+export interface SessionItem {
+  id: string;
+  /** Null when the backend does not know it. Never a made-up value. */
+  device: string | null;
+  ip: string | null;
+  createdAt: string;
+  lastUsedAt?: string;
+  isCurrent: boolean;
+}
+
+export interface LoginEvent {
+  id: string;
+  at: string;
+  device: string | null;
+  ip: string | null;
+  success?: boolean;
 }
 
 export type NotificationCategory = 'work' | 'messages' | 'payments' | 'approvals' | 'system';

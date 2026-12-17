@@ -13,7 +13,7 @@ import { ProjectCard } from '../components/project/ProjectCard';
 import { ErrorBlock, Loading } from '../components/common/LoadStates';
 import { ApiError, errorMessage, workService } from '../services';
 import type { Project } from '../types';
-import type { PrdProjectStatus } from '../services/types';
+import type { ApiProjectListFilter, PrdProjectStatus } from '../services/types';
 
 type FilterChip =
   | 'all'
@@ -33,6 +33,16 @@ const FILTERS: { id: FilterChip; label: string }[] = [
 ];
 
 const PAGE_SIZE = 10;
+
+/** PRJ-002 filter values for each chip. */
+const API_FILTER: Record<FilterChip, ApiProjectListFilter> = {
+  all: 'all',
+  awaiting_payment: 'awaiting_payment',
+  in_progress: 'in_progress',
+  delivered: 'ready_for_approval',
+  completed: 'completed',
+  cancelled: 'cancelled',
+};
 
 const ACTION_RANK: Record<PrdProjectStatus, number> = {
   awaiting_payment: 0,
@@ -55,6 +65,8 @@ export const DashboardPage: React.FC = () => {
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [total, setTotal] = useState(0);
+  const [attention, setAttention] = useState<{ quotesAwaitingPayment: number; deliveriesAwaitingApproval: number } | null>(null);
+  const [skippedRows, setSkippedRows] = useState(0);
   const [loading, setLoading] = useState(true);
   const [listApiMissing, setListApiMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -80,16 +92,18 @@ export const DashboardPage: React.FC = () => {
     let cancelled = false;
     workService
       .listProjects({
-        status: filter === 'all' ? undefined : filter,
-        search: debouncedSearch || undefined,
+        filter: API_FILTER[filter],
+        q: debouncedSearch || undefined,
         page,
-        limit: PAGE_SIZE,
+        pageSize: PAGE_SIZE,
       })
       .then(
         (res) => {
           if (cancelled) return;
-          setProjects(res.projects);
+          setProjects(res.items);
           setTotal(res.total);
+          setAttention(res.attention);
+          setSkippedRows(res.skipped);
           setListApiMissing(false);
           setError(null);
           setLoading(false);
@@ -98,6 +112,8 @@ export const DashboardPage: React.FC = () => {
           if (cancelled) return;
           if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
             setListApiMissing(true);
+            setAttention(null);
+            setSkippedRows(0);
             setProjects(recentProjects);
             setTotal(recentProjects.length);
             setError(null);
@@ -122,6 +138,16 @@ export const DashboardPage: React.FC = () => {
     () => sourceList.filter((p) => p.prdStatus === 'delivered'),
     [sourceList],
   );
+  // PRJ-002 counts across every page; the session list only knows what it holds.
+  const quoteCount = attention?.quotesAwaitingPayment ?? quotesWaiting.length;
+  const deliveryCount = attention?.deliveriesAwaitingApproval ?? deliveriesReady.length;
+  const openFirst = (list: Project[], chip: FilterChip) => {
+    if (list.length === 1 || (list.length > 0 && chip === filter)) navigate(`/work/${encodeURIComponent(list[0].id)}`);
+    else {
+      setFilter(chip);
+      setPage(1);
+    }
+  };
 
   const visibleList = useMemo(() => {
     let list = [...sourceList];
@@ -186,16 +212,16 @@ export const DashboardPage: React.FC = () => {
       </div>
 
       {/* Attention band (PRD 9.2): quotes first, deliveries second, hidden when neither */}
-      {(quotesWaiting.length > 0 || deliveriesReady.length > 0) && (
+      {(quoteCount > 0 || deliveryCount > 0) && (
         <section aria-label="Needs your attention" className="space-y-2.5">
-          {quotesWaiting.length > 0 && (
+          {quoteCount > 0 && (
             <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm font-semibold text-amber-950 dark:text-amber-100">
-                You have {quotesWaiting.length} {quotesWaiting.length === 1 ? 'quote' : 'quotes'} waiting.
+                You have {quoteCount} {quoteCount === 1 ? 'quote' : 'quotes'} waiting.
               </p>
               <button
                 type="button"
-                onClick={() => navigate(`/work/${encodeURIComponent(quotesWaiting[0].id)}`)}
+                onClick={() => openFirst(quotesWaiting, 'awaiting_payment')}
                 className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <span>View and pay</span>
@@ -204,14 +230,14 @@ export const DashboardPage: React.FC = () => {
             </div>
           )}
 
-          {deliveriesReady.length > 0 && (
+          {deliveryCount > 0 && (
             <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm font-semibold text-emerald-950 dark:text-emerald-100">
-                {deliveriesReady.length} {deliveriesReady.length === 1 ? 'delivery' : 'deliveries'} ready for your approval.
+                {deliveryCount} {deliveryCount === 1 ? 'delivery' : 'deliveries'} ready for your approval.
               </p>
               <button
                 type="button"
-                onClick={() => navigate(`/work/${encodeURIComponent(deliveriesReady[0].id)}`)}
+                onClick={() => openFirst(deliveriesReady, 'delivered')}
                 className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <span>Review</span>
@@ -224,7 +250,13 @@ export const DashboardPage: React.FC = () => {
 
       {listApiMissing && (
         <div role="status" className="p-3.5 rounded-xl bg-slate-100 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-600 dark:text-zinc-400">
-          Full account project listing is not available yet. Showing projects created or opened in this session.
+          Your full project list is not available yet. Showing projects you created or opened on this device.
+        </div>
+      )}
+
+      {skippedRows > 0 && (
+        <div role="status" className="p-3.5 rounded-xl bg-slate-100 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs text-slate-600 dark:text-zinc-400">
+          {skippedRows === 1 ? 'One project could not be shown.' : `${skippedRows} projects could not be shown.`} Please refresh, or contact support if this keeps happening.
         </div>
       )}
 

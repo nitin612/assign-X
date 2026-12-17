@@ -1,8 +1,9 @@
 /* Project chat thread. Other people show only as "Coordinator", "[Discipline] Expert" or "AssignX". */
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  Clock,
   Download,
   Loader2,
   Paperclip,
@@ -17,6 +18,7 @@ import { useProjectChat } from '../../hooks/useProjectChat';
 import { CHAT_LIMITS, chatService, dayGroup, errorMessage, formatBytes, formatTime } from '../../services';
 import { ATTACHMENT_ACCEPT, validateNewAttachments } from '../../lib/attachments';
 import { ErrorBlock, Loading } from '../common/LoadStates';
+import { VIRTUALIZE_ABOVE, VirtualMessageList } from './VirtualMessageList';
 
 /** "tab" matches the project workspace Messages tab; "page" matches the central Messages page. */
 export type ChatThreadVariant = 'tab' | 'page';
@@ -105,7 +107,7 @@ const Bubble: React.FC<{
   const s = STYLES[variant];
   const own = m.isOwn;
   const isHeld = own && (m.status === 'held' || m.status === 'in_review' || m.status === 'blocked');
-  const pendingUpload = m.status === 'sending' || m.status === 'failed';
+  const pendingUpload = m.status === 'sending' || m.status === 'failed' || m.status === 'queued';
 
   const bubbleTone = own
     ? 'bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white rounded-tr-xs shadow-[0_3px_12px_-2px_rgba(238,107,80,0.35)]'
@@ -123,7 +125,7 @@ const Bubble: React.FC<{
         {!own && <span className="text-[11px] font-semibold text-slate-600 dark:text-zinc-400 px-1 mb-1">{m.senderLabel}</span>}
         <div
           className={`${s.bubble} rounded-2xl leading-relaxed whitespace-pre-wrap break-words ${bubbleTone} ${
-            m.status === 'sending' ? 'opacity-70' : isHeld ? 'opacity-60' : ''
+            m.status === 'sending' || m.status === 'queued' ? 'opacity-70' : isHeld ? 'opacity-60' : ''
           }`}
         >
           {m.body}
@@ -166,7 +168,18 @@ const Bubble: React.FC<{
               </button>
             </span>
           )}
-          {m.status !== 'sending' && m.status !== 'failed' && <span>{formatTime(m.createdAt)}</span>}
+          {m.status === 'queued' && m.clientMessageId && (
+            <span className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
+              <Clock size={12} aria-hidden="true" /> Waiting to send
+              <button type="button" className="underline cursor-pointer flex items-center gap-0.5" onClick={() => onRetry(m.clientMessageId!)}>
+                <RotateCw size={10} aria-hidden="true" /> Try now
+              </button>
+              <button type="button" className="underline cursor-pointer" onClick={() => onDiscard(m.clientMessageId!)}>
+                Cancel
+              </button>
+            </span>
+          )}
+          {m.status !== 'sending' && m.status !== 'failed' && m.status !== 'queued' && <span>{formatTime(m.createdAt)}</span>}
           {own && m.status === 'sent' && <Check size={13} className="text-[#EE6B50]" aria-label="Sent" />}
         </div>
 
@@ -203,6 +216,8 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
   const fileRef = useRef<HTMLInputElement>(null);
   const stick = useRef(true);
   const lastId = chat.messages[chat.messages.length - 1]?.id;
+  const lastMessage = chat.messages[chat.messages.length - 1];
+  const latestAnnouncement = lastMessage && !lastMessage.isOwn ? `New message from ${lastMessage.senderLabel}` : '';
   const s = STYLES[variant];
 
   // Keep the view pinned to the newest message unless the reader scrolled up.
@@ -210,6 +225,29 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [lastId, chat.state]);
+
+  const getScrollElement = useCallback(() => scroller.current, []);
+  const stickToBottom = useCallback(() => stick.current, []);
+  const virtual = chat.messages.length > VIRTUALIZE_ABOVE;
+  const queuedCount = chat.messages.filter((m) => m.status === 'queued').length;
+
+  const renderRow = (i: number) => {
+    const m = chat.messages[i];
+    const day = dayGroup(m.createdAt);
+    const divider = i === 0 || dayGroup(chat.messages[i - 1].createdAt) !== day;
+    return (
+      <>
+        {divider && (
+          <div className={`text-center my-1 ${virtual ? 'mb-3' : ''}`}>
+            <span className="text-[11px] font-medium text-slate-400 dark:text-zinc-500 bg-stone-100/80 dark:bg-zinc-800/60 px-3 py-1 rounded-full">
+              {day}
+            </span>
+          </div>
+        )}
+        <Bubble m={m} projectId={projectId} variant={variant} onRetry={chat.retry} onDiscard={chat.discard} onError={setLocalError} />
+      </>
+    );
+  };
 
   const onScroll = () => {
     const el = scroller.current;
@@ -248,6 +286,8 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
   const headerTitle = chat.meta?.title ?? title;
   const headerCode = chat.meta?.projectCode ?? projectCode;
   const liveTitle = chat.connected ? 'New messages appear as they arrive' : 'Reconnecting. Messages still send.';
+  const queuedNote =
+    queuedCount > 0 ? `${queuedCount === 1 ? '1 message is' : `${queuedCount} messages are`} waiting to send. They will go in order when you are back online.` : null;
 
   return (
     <div className={`flex flex-col min-h-0 min-w-0 overflow-hidden ${className}`}>
@@ -300,7 +340,20 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
       </div>
 
       {/* Messages feed, blended with the canvas */}
-      <div ref={scroller} onScroll={onScroll} className={`flex-1 min-h-0 overflow-y-auto flex flex-col ${s.feed}`} aria-live="polite">
+      {/* aria-live="off": rows mount and unmount as the long list scrolls; only the span below announces. */}
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        tabIndex={0}
+        className={`flex-1 min-h-0 overflow-y-auto flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-[#EE6B50]/40 rounded-xl ${s.feed}`}
+        role="log"
+        aria-label="Messages"
+        aria-live="off"
+      >
+        {/* Only the newest message is announced, not the whole feed (AX-56). */}
+        <span className="sr-only" aria-live="polite" aria-atomic="true">
+          {latestAnnouncement}
+        </span>
         {variant === 'tab' && (
           <div className="text-center my-1">
             <span className="text-[11px] font-medium text-slate-400 dark:text-zinc-500 bg-stone-100/80 dark:bg-zinc-800/60 px-3 py-1 rounded-full">
@@ -318,22 +371,20 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
                 No messages yet. Ask your Coordinator anything about this request.
               </p>
             )}
-            {chat.messages.map((m, i) => {
-              const day = dayGroup(m.createdAt);
-              const divider = i === 0 || dayGroup(chat.messages[i - 1].createdAt) !== day;
-              return (
-                <React.Fragment key={m.clientMessageId ?? m.id}>
-                  {divider && (
-                    <div className="text-center my-1">
-                      <span className="text-[11px] font-medium text-slate-400 dark:text-zinc-500 bg-stone-100/80 dark:bg-zinc-800/60 px-3 py-1 rounded-full">
-                        {day}
-                      </span>
-                    </div>
-                  )}
-                  <Bubble m={m} projectId={projectId} variant={variant} onRetry={chat.retry} onDiscard={chat.discard} onError={setLocalError} />
-                </React.Fragment>
-              );
-            })}
+            {virtual ? (
+              // Long threads: only the rows near the visible area are rendered (AX-56).
+              <VirtualMessageList
+                count={chat.messages.length}
+                getKey={(i) => chat.messages[i].clientMessageId ?? chat.messages[i].id}
+                renderRow={renderRow}
+                getScrollElement={getScrollElement}
+                lastKey={lastId}
+                stickToBottom={stickToBottom}
+                gap={variant === 'tab' ? 16 : 14}
+              />
+            ) : (
+              chat.messages.map((m, i) => <React.Fragment key={m.clientMessageId ?? m.id}>{renderRow(i)}</React.Fragment>)
+            )}
           </>
         )}
       </div>
@@ -349,6 +400,9 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
             onSubmit={submit}
             className={`${s.composer} focus-within:border-[#EE6B50] focus-within:shadow-[0_8px_24px_-4px_rgba(238,107,80,0.18)] transition-all`}
           >
+            {queuedNote && (
+              <p className="text-xs text-amber-700 dark:text-amber-400 mb-2 px-2">{queuedNote}</p>
+            )}
             {shownError && (
               <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 mb-2 px-2">
                 {shownError}

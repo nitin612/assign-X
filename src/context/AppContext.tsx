@@ -236,7 +236,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       recentIdsLoaded.current = true;
       const ids = readRecentIds();
       if (ids.length) {
-        Promise.allSettled(ids.map((id) => workService.getWorkRequest(id))).then((results) => {
+        Promise.allSettled(ids.map((id) => workService.getProject(id))).then((results) => {
           const found = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
           setRecentProjects((prev) => {
             const map = new Map<string, Project>();

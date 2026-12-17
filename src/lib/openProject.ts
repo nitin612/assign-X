@@ -1,7 +1,9 @@
 import type { Project } from '../types';
 
-/** Where a request card should take the client: drafts reopen in the create flow. */
-export function projectPath(p: Pick<Project, 'id' | 'status'>): string {
-  const id = encodeURIComponent(p.id);
-  return p.status === 'DRAFT' ? `/create?draft=${id}` : `/work/${id}`;
+/**
+ * Where a request card takes the client. Old server-side drafts open on their project page:
+ * the create flow cannot load a server draft (SUB-002 replaces drafts), so there is no "continue draft" link.
+ */
+export function projectPath(p: Pick<Project, 'id'>): string {
+  return `/work/${encodeURIComponent(p.id)}`;
 }

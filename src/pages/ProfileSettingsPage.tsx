@@ -29,12 +29,11 @@ import {
   formatDate,
   formatDateTime,
   userService,
-  type ApiLoginHistoryItem,
   type ApiNotificationPreferences,
-  type ApiSession,
 } from '../services';
 import { CLIENT_SEGMENTS, type ClientSegment } from '../config/prdCategories';
 import { NotAvailable } from '../components/common/LoadStates';
+import type { LoginEvent, SessionItem } from '../types';
 
 type Section = 'profile' | 'notifications' | 'security' | 'danger';
 
@@ -65,8 +64,8 @@ export const ProfileSettingsPage: React.FC = () => {
   const [businessName, setBusinessName] = useState(currentUser?.businessName ?? '');
 
   const [prefs, setPrefs] = useState<ApiNotificationPreferences | null>(null);
-  const [sessions, setSessions] = useState<ApiSession[]>([]);
-  const [loginHistory, setLoginHistory] = useState<ApiLoginHistoryItem[] | null>(null);
+  const [sessions, setSessions] = useState<SessionItem[]>([]);
+  const [loginHistory, setLoginHistory] = useState<LoginEvent[] | null>(null);
   const [historyMissing, setHistoryMissing] = useState(false);
 
   const [deleteConfirm, setDeleteConfirm] = useState('');
@@ -129,9 +128,8 @@ export const ProfileSettingsPage: React.FC = () => {
         fullName: fullName.trim(),
         phoneE164: phoneE164.trim() || undefined,
       });
-      if ((segment === 'business' || segment === 'agency') && businessName.trim()) {
-        await userService.updateCompany({ companyName: businessName.trim() });
-      }
+      // Segment and business name are read-only until PATCH /users/me (ACC-001) exists.
+      // The old company endpoint saves `companyName`, not the client's business name (AXN-12).
       setCurrentUser(updated);
       setNotice('Name and phone saved.');
     } catch (err) {
@@ -192,8 +190,11 @@ export const ProfileSettingsPage: React.FC = () => {
       await logoutUser();
       navigate('/');
     } catch (err) {
-      if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
-        setError('Self-serve account deletion is not available yet. Contact Support to delete your account.');
+      if (err instanceof ApiError && err.code === 'ACTIVE_PROJECTS') {
+        // The server checks every project on the account, not just the ones open on this device (AX-40).
+        setError('You have a project that is still open. Finish or cancel it first, then try again.');
+      } else if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
+        setError('Deleting your account here is not available yet. Please contact Support to delete it.');
       } else {
         setError(errorMessage(err, 'Could not delete account right now.'));
       }
@@ -333,21 +334,16 @@ export const ProfileSettingsPage: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="set-segment" className="block text-xs font-semibold text-slate-800 dark:text-zinc-200 mb-1.5">
-                    Segment
+                    You are (read-only)
                   </label>
-                  <select
+                  <input
                     id="set-segment"
-                    value={segment}
-                    onChange={(e) => setSegment(e.target.value as '' | ClientSegment)}
-                    className={inputCls}
-                  >
-                    <option value="">Not set</option>
-                    {CLIENT_SEGMENTS.map((s) => (
-                      <option key={s.value} value={s.value}>
-                        {s.label}
-                      </option>
-                    ))}
-                  </select>
+                    type="text"
+                    readOnly
+                    value={CLIENT_SEGMENTS.find((x) => x.value === segment)?.label ?? 'Not set'}
+                    className={`${inputCls} opacity-70 cursor-not-allowed`}
+                  />
+                  <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">To change this, please contact Support.</p>
                 </div>
 
                 <div>
@@ -367,15 +363,14 @@ export const ProfileSettingsPage: React.FC = () => {
               {(segment === 'business' || segment === 'agency') && (
                 <div>
                   <label htmlFor="set-biz" className="block text-xs font-semibold text-slate-800 dark:text-zinc-200 mb-1.5">
-                    Business name
+                    Business name (read-only)
                   </label>
                   <input
                     id="set-biz"
                     type="text"
-                    value={businessName}
-                    onChange={(e) => setBusinessName(e.target.value)}
-                    placeholder="Your business or agency name"
-                    className={inputCls}
+                    value={businessName || 'Not set'}
+                    readOnly
+                    className={`${inputCls} opacity-70 cursor-not-allowed`}
                   />
                 </div>
               )}
@@ -460,10 +455,11 @@ export const ProfileSettingsPage: React.FC = () => {
                           <Laptop className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
                           <div className="min-w-0">
                             <p className="font-semibold text-slate-900 dark:text-white truncate">
-                              {s.device || s.userAgent || 'Browser session'} {s.isCurrent ? '(Current)' : ''}
+                              {s.device || 'Browser session'} {s.isCurrent ? '(this device)' : ''}
                             </p>
                             <p className="text-xs text-slate-500 dark:text-zinc-400">
-                              {s.ipAddress || 'Unknown IP'} · Started {formatDateTime(s.createdAt)}
+                              {s.ip ? `${s.ip} · ` : ''}Signed in {formatDateTime(s.createdAt)}
+                              {s.lastUsedAt ? ` · Last used ${formatDateTime(s.lastUsedAt)}` : ''}
                             </p>
                           </div>
                         </div>
@@ -487,8 +483,8 @@ export const ProfileSettingsPage: React.FC = () => {
                 {historyMissing ? (
                   <NotAvailable
                     compact
-                    title="Login history not available yet"
-                    description="Recent sign-in activity will appear here once login history is connected."
+                    title="Sign-in history is not available yet"
+                    description="Your recent sign-ins will show here soon."
                   />
                 ) : !loginHistory || loginHistory.length === 0 ? (
                   <p className="text-sm text-slate-500 dark:text-zinc-400">No login history recorded yet.</p>
@@ -496,8 +492,12 @@ export const ProfileSettingsPage: React.FC = () => {
                   <ul className="divide-y divide-slate-200 dark:divide-zinc-800 text-xs">
                     {loginHistory.map((item) => (
                       <li key={item.id} className="py-2.5 flex items-center justify-between gap-2">
-                        <span>{item.device || 'Web sign-in'} ({item.ipAddress || 'Unknown IP'})</span>
-                        <span className="text-slate-500">{formatDateTime(item.createdAt)}</span>
+                        <span>
+                          {item.device || 'Web sign-in'}
+                          {item.ip ? ` (${item.ip})` : ''}
+                          {item.success === false ? ' · Failed attempt' : ''}
+                        </span>
+                        <span className="text-slate-500">{formatDateTime(item.at)}</span>
                       </li>
                     ))}
                   </ul>

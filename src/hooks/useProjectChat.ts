@@ -1,16 +1,18 @@
-/* One project's client chat: history over REST, live updates over Socket.IO, optimistic sends with retry. */
+/*
+ * One project's client chat: history over REST, live updates over Socket.IO, optimistic sends.
+ * Sends go through an ordered outbox (AX-56): while offline they wait as "queued" and are sent in
+ * order on reconnect, each keeping its clientMessageId so a resend never duplicates.
+ */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../types';
 import { CHAT_LIMITS, chatService, errorMessage, newClientMessageId, subscribeToProjectChat, type ChatMeta, type MessagePage } from '../services';
 import { validateNewAttachments } from '../lib/attachments';
+import { ChatOutbox, flushOnReconnect, type OutboxItem } from '../lib/chatOutbox';
 
 type LoadState = 'loading' | 'ready' | 'error';
 
-interface Pending {
-  body: string;
-  files: File[];
-  attachmentIds: string[];
-}
+/** Statuses only a message still on this device can have; a server copy is never overwritten. */
+const LOCAL_STATUSES = new Set<ChatMessage['status']>(['sending', 'queued', 'failed']);
 
 const byTime = (a: ChatMessage, b: ChatMessage) => a.createdAt.localeCompare(b.createdAt);
 
@@ -26,6 +28,22 @@ function upsert(list: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
   return next;
 }
 
+function toLocalMessage(projectId: string, item: OutboxItem, status: ChatMessage['status']): ChatMessage {
+  return {
+    id: item.clientMessageId,
+    projectId,
+    kind: 'message',
+    senderLabel: 'You',
+    senderRole: 'client',
+    isOwn: true,
+    body: item.body,
+    status,
+    clientMessageId: item.clientMessageId,
+    attachments: item.attachments,
+    createdAt: item.createdAt,
+  };
+}
+
 export function useProjectChat(projectId: string | null) {
   const [meta, setMeta] = useState<ChatMeta | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -37,7 +55,9 @@ export function useProjectChat(projectId: string | null) {
   const [canSend, setCanSend] = useState(false);
 
   const cursor = useRef<string | null>(null);
-  const pending = useRef(new Map<string, Pending>());
+  /** Every message this tab has tried to send, so a rejected one can be retried with the same id. */
+  const pending = useRef(new Map<string, OutboxItem>());
+  const outbox = useRef<ChatOutbox | null>(null);
   // Callers mount one instance per project (ChatThread is keyed by projectId), so projectId is
   // fixed for the life of the hook. `alive` stops late responses landing after unmount.
   const alive = useRef(true);
@@ -71,7 +91,54 @@ export function useProjectChat(projectId: string | null) {
   useEffect(() => {
     alive.current = true;
     if (!projectId) return;
-    Promise.all([chatService.getMeta(projectId), chatService.listMessages(projectId)]).then(apply, fail);
+
+    const setStatus = (clientMessageId: string, status: ChatMessage['status']) =>
+      setMessages((list) =>
+        list.map((m) => (m.clientMessageId === clientMessageId && m.isOwn && LOCAL_STATUSES.has(m.status) ? { ...m, status } : m)),
+      );
+
+    const box = new ChatOutbox(
+      projectId,
+      async (job) => {
+        // Upload whatever has not been uploaded yet; a retry reuses ids from the first attempt.
+        while (job.attachmentIds.length < job.files.length) {
+          const att = await chatService.uploadAttachment(projectId, job.files[job.attachmentIds.length]);
+          job.attachmentIds.push(att.id);
+        }
+        return chatService.sendMessage(projectId, job.body, job.clientMessageId, job.attachmentIds);
+      },
+      (e) => {
+        if (!alive.current) return;
+        if (e.type === 'sending') setStatus(e.clientMessageId, 'sending');
+        else if (e.type === 'queued') setStatus(e.clientMessageId, 'queued');
+        else if (e.type === 'sent') {
+          pending.current.delete(e.clientMessageId);
+          setMessages((list) => upsert(list, { ...e.message, clientMessageId: e.clientMessageId }));
+          setError(null);
+        } else {
+          // The server answered and refused it (e.g. 4xx): not retried automatically.
+          setStatus(e.clientMessageId, 'failed');
+          setError(errorMessage(e.error, 'Your message was not sent.'));
+        }
+      },
+    );
+    outbox.current = box;
+
+    // Messages left waiting by an earlier page load in this tab.
+    const restored = box.restore();
+    restored.forEach((item) => pending.current.set(item.clientMessageId, item));
+    if (restored.length) {
+      setMessages((list) => restored.map((item) => toLocalMessage(projectId, item, 'queued')).reduce(upsert, list));
+    }
+
+    const flush = () => {
+      if (box.items().length) void box.flush();
+    };
+
+    Promise.all([chatService.getMeta(projectId), chatService.listMessages(projectId)]).then((res) => {
+      apply(res);
+      flush();
+    }, fail);
     // After a dropped connection, fetch the newest page so messages sent meanwhile appear.
     let wasOffline = false;
     const catchUp = () =>
@@ -91,12 +158,16 @@ export function useProjectChat(projectId: string | null) {
         else if (wasOffline) {
           wasOffline = false;
           void catchUp();
+          flush();
         }
       },
     });
+    const stopOnline = flushOnReconnect(box);
     return () => {
       alive.current = false;
+      stopOnline();
       unsubscribe();
+      if (outbox.current === box) outbox.current = null;
     };
   }, [projectId, apply, fail]);
 
@@ -117,32 +188,6 @@ export function useProjectChat(projectId: string | null) {
     }
   }, [projectId, loadingOlder]);
 
-  const deliver = useCallback(
-    async (clientMessageId: string) => {
-      const job = pending.current.get(clientMessageId);
-      if (!projectId || !job) return;
-      setMessages((list) => list.map((m) => (m.clientMessageId === clientMessageId ? { ...m, status: 'sending' } : m)));
-      try {
-        // Upload whatever has not been uploaded yet; a retry reuses ids from the first attempt.
-        while (job.attachmentIds.length < job.files.length) {
-          const att = await chatService.uploadAttachment(projectId, job.files[job.attachmentIds.length]);
-          job.attachmentIds.push(att.id);
-        }
-        const saved = await chatService.sendMessage(projectId, job.body, clientMessageId, job.attachmentIds);
-        pending.current.delete(clientMessageId);
-        if (alive.current) {
-          setMessages((list) => upsert(list, { ...saved, clientMessageId }));
-          setError(null);
-        }
-      } catch (err) {
-        if (!alive.current) return;
-        setMessages((list) => list.map((m) => (m.clientMessageId === clientMessageId ? { ...m, status: 'failed' } : m)));
-        setError(errorMessage(err, 'Your message was not sent.'));
-      }
-    },
-    [projectId],
-  );
-
   /** Returns an error message to show, or null once the message is queued. */
   const send = useCallback(
     (body: string, files: File[] = []): string | null => {
@@ -153,37 +198,43 @@ export function useProjectChat(projectId: string | null) {
       if (files.length > CHAT_LIMITS.maxAttachments) return `You can attach up to ${CHAT_LIMITS.maxAttachments} files.`;
       const { accepted, error: fileErr } = validateNewAttachments(files, 0, 0);
       if (fileErr || accepted.length !== files.length) return fileErr ?? 'One or more attached files are not allowed.';
+      const box = outbox.current;
+      if (!box) return 'Chat is not ready yet. Try again in a moment.';
 
       const clientMessageId = newClientMessageId();
-      pending.current.set(clientMessageId, { body: text, files, attachmentIds: [] });
+      const item: OutboxItem = {
+        clientMessageId,
+        body: text,
+        createdAt: new Date().toISOString(),
+        files,
+        attachmentIds: [],
+        attachments: files.map((f, i) => ({ id: `${clientMessageId}-${i}`, name: f.name, type: f.type, sizeBytes: f.size })),
+      };
+      pending.current.set(clientMessageId, item);
       setError(null);
-      setMessages((list) => [
-        ...list,
-        {
-          id: clientMessageId,
-          projectId,
-          kind: 'message',
-          senderLabel: 'You',
-          senderRole: 'client',
-          isOwn: true,
-          body: text,
-          status: 'sending',
-          clientMessageId,
-          attachments: files.map((f, i) => ({ id: `${clientMessageId}-${i}`, name: f.name, type: f.type, sizeBytes: f.size })),
-          createdAt: new Date().toISOString(),
-        },
-      ]);
-      void deliver(clientMessageId);
+      setMessages((list) => [...list, toLocalMessage(projectId, item, 'sending')]);
+      void box.submit(item);
       return null;
     },
-    [projectId, deliver],
+    [projectId],
   );
 
-  const retry = useCallback((clientMessageId: string) => void deliver(clientMessageId), [deliver]);
+  /** Waiting messages: send the queue now. Rejected ones: send again with the same clientMessageId. */
+  const retry = useCallback((clientMessageId: string) => {
+    const box = outbox.current;
+    const item = pending.current.get(clientMessageId);
+    if (!box || !item) return;
+    if (box.has(clientMessageId)) void box.flush();
+    else void box.submit(item);
+  }, []);
 
+  /** Cancels a waiting or rejected message. */
   const discard = useCallback((clientMessageId: string) => {
+    outbox.current?.cancel(clientMessageId);
     pending.current.delete(clientMessageId);
-    setMessages((list) => list.filter((m) => m.clientMessageId !== clientMessageId || m.status !== 'failed'));
+    setMessages((list) =>
+      list.filter((m) => m.clientMessageId !== clientMessageId || (m.status !== 'failed' && m.status !== 'queued')),
+    );
   }, []);
 
   return { meta, messages, state, error, hasMore, loadingOlder, connected, canSend, reload: load, loadOlder, send, retry, discard };
