@@ -101,7 +101,7 @@ export interface Project {
 
 /* ---------- Chat ---------- */
 
-export type MessageStatus = 'sending' | 'sent' | 'in_review' | 'blocked' | 'held' | 'removed' | 'failed';
+export type MessageStatus = 'sending' | 'queued' | 'sent' | 'in_review' | 'blocked' | 'held' | 'removed' | 'failed';
 
 export interface ChatAttachment {
   id: string;

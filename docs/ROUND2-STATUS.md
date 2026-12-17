@@ -66,7 +66,7 @@ Paths are under `src/` unless shown otherwise. Line numbers are for the current 
 | AX-53 | Fixed (earlier) | |
 | AX-54 | Fixed (earlier) | |
 | AX-55 | Fixed (earlier) | |
-| AX-56 | Partly fixed (not done: offline send queue, list virtualisation) | `aria-live` now announces only the newest incoming message: `components/chat/ChatThread.tsx:306` |
+| AX-56 | Fixed | Ordered offline send queue, kept in sessionStorage per project, same `clientMessageId` on every retry, no retry on a 4xx, stops at the first network failure: `lib/chatOutbox.ts:73` (retry rule `:50`, flush `:131`). Hook sends through it and flushes on load, socket reconnect and the `online` event: `hooks/useProjectChat.ts:100`, `:161`, `:165`. "Waiting to send" with Try now / Cancel: `components/chat/ChatThread.tsx:171`. Threads over 200 messages are virtualised with `@tanstack/react-virtual`, upward paging and stick-to-bottom kept: `components/chat/VirtualMessageList.tsx:38`, `components/chat/ChatThread.tsx:376`. Only the newest incoming message is announced: `components/chat/ChatThread.tsx:354`. Tests: `__tests__/chatOutbox.test.ts`, `__tests__/virtualMessageList.test.tsx` |
 | AX-57 | Fixed (earlier, client) | |
 | AX-58 | Fixed (earlier) | |
 | AX-59 | Fixed (earlier) | |
@@ -99,7 +99,7 @@ Paths are under `src/` unless shown otherwise. Line numbers are for the current 
 
 ## Counts
 
-- Earlier gaps (63): Fixed 31 (incl. fixed earlier), Blocked by backend 30, Needs a decision 1 (AX-47), Partly fixed 1 (AX-56).
+- Earlier gaps (63): Fixed 32 (incl. fixed earlier), Blocked by backend 30, Needs a decision 1 (AX-47).
 - New gaps (17): Fixed 15, Blocked by backend 1 (AXN-02), Needs a decision 1 (AXN-15).
 
 ## Decisions needed
@@ -108,4 +108,3 @@ Paths are under `src/` unless shown otherwise. Line numbers are for the current 
 2. Which analytics tool to load for PRD 21.3 events (AX-47).
 3. Whether client accounts keep 2FA at all (AUTH-005). The app has none, per PRD 3.1.
 4. Whether to ship before AUTH-002: new clients cannot sign up until register is passwordless.
-5. Whether the chat offline queue and virtualisation (AX-56) are V1 scope.
