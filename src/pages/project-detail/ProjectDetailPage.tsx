@@ -4,7 +4,7 @@
  * Mobile collapses to a Details/Chat toggle, defaulting to Chat once work is underway.
  * 403 and 404 render the same 404 page (FR-PR-002).
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -27,7 +27,6 @@ import {
   ApiError,
   PRD_STATUS_LABEL,
   STATUS_TONE,
-  apiClient,
   categoryLabel,
   describeTimeline,
   errorMessage,
@@ -37,7 +36,11 @@ import {
   formatMoney,
   userService,
   workService,
+  type ApiApproveResponse,
+  type ApiFlagReason,
 } from '../../services';
+import { usePaymentConfirmation } from '../../lib/paymentConfirmation';
+import { ProjectFilesPanel } from './ProjectFilesPanel';
 import { sanitizeViewerHtml } from '../../lib/sanitizeHtml';
 import { getPrdCategory } from '../../config/prdCategories';
 import type { Project } from '../../types';
@@ -50,13 +53,14 @@ import { RequestChangesModal } from '../../components/modals/RequestChangesModal
 import { NotFoundPage } from '../NotFoundPage';
 import { track } from '../../lib/analytics';
 
-const FLAG_REASONS = [
-  'Taking too long',
-  'Quality concern',
-  'Communication',
-  'Not what I asked for',
-  'Other',
-] as const;
+/** PRJ-007 reason slugs with the labels the client sees. */
+const FLAG_REASONS: { slug: ApiFlagReason; label: string }[] = [
+  { slug: 'taking_too_long', label: 'Taking too long' },
+  { slug: 'quality_concern', label: 'Quality concern' },
+  { slug: 'communication', label: 'Communication' },
+  { slug: 'not_what_i_asked', label: 'Not what I asked for' },
+  { slug: 'other', label: 'Other' },
+];
 
 const TONE_BADGE: Record<string, string> = {
   success: 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900',
@@ -91,14 +95,16 @@ export const ProjectDetailPage: React.FC = () => {
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
 
-  const [flagReason, setFlagReason] = useState<string>(FLAG_REASONS[0]);
+  const [flagReason, setFlagReason] = useState<ApiFlagReason>(FLAG_REASONS[0].slug);
   const [flagDetail, setFlagDetail] = useState('');
   const [flagBusy, setFlagBusy] = useState(false);
   const [flagError, setFlagError] = useState<string | null>(null);
-  const [flagConfirmed, setFlagConfirmed] = useState(false);
+  const [flagConfirmed, setFlagConfirmed] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [ratingExperts, setRatingExperts] = useState<{ label: string; ref: string }[] | null>(null);
 
   const [coordStars, setCoordStars] = useState(0);
-  const [expertStars, setExpertStars] = useState(0);
+  const [expertStars, setExpertStars] = useState<Record<string, number>>({});
   const [ratingSaved, setRatingSaved] = useState(false);
   const [ratingBusy, setRatingBusy] = useState(false);
   const [ratingError, setRatingError] = useState<string | null>(null);
@@ -106,16 +112,23 @@ export const ProjectDetailPage: React.FC = () => {
   const [invoiceMsg, setInvoiceMsg] = useState<string | null>(null);
   const [viewerHtml, setViewerHtml] = useState<string | null>(null);
   const [viewerUnavailable, setViewerUnavailable] = useState(false);
-  const [creditBalanceInr, setCreditBalanceInr] = useState(0);
+  const [creditBalanceInrMinor, setCreditBalanceInrMinor] = useState(0);
+  /** Resolves when the current (re)load finishes, so payment polling can await a refetch. */
+  const reloadDoneRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
-    workService.getWorkRequest(projectId).then(
+    const finish = () => {
+      reloadDoneRef.current?.();
+      reloadDoneRef.current = null;
+    };
+    workService.getProject(projectId).then(
       (p) => {
         if (cancelled) return;
         setResult({ id: projectId, project: p });
         rememberProject(p);
+        finish();
         if (
           p.prdStatus === 'in_progress' ||
           p.prdStatus === 'in_review' ||
@@ -126,13 +139,12 @@ export const ProjectDetailPage: React.FC = () => {
         } else {
           setMobilePane('details');
         }
-        if (p.prdStatus === 'awaiting_payment' && p.quote) {
+        if (p.prdStatus === 'awaiting_payment' && p.quote && !p.quote.credits && p.quote.price.currency === 'INR') {
+          // PRJ-003 sends quote.credits; until then read the balance from CR-001 (INR paise).
           userService.getCredits().then((credits) => {
-            if (!cancelled && typeof credits?.balanceInr === 'number') {
-              setCreditBalanceInr(credits.balanceInr);
-            }
+            if (!cancelled) setCreditBalanceInrMinor(credits.balanceInrMinor);
           }).catch(() => {
-            /* credits endpoint optional */
+            /* no credits shown when CR-001 is not available */
           });
           track('quote_viewed', {
             hours_since_quote: Math.max(0, Math.round((Date.now() - new Date(p.updatedAt).getTime()) / 3600_000)),
@@ -146,11 +158,17 @@ export const ProjectDetailPage: React.FC = () => {
       },
       (err) => {
         if (cancelled) return;
+        finish();
         if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
           // FR-PR-002: 403 and 404 must be indistinguishable
           setResult({ id: projectId, notFound: true });
         } else {
-          setResult({ id: projectId, error: errorMessage(err, 'Could not load this project.') });
+          // A failed background refetch keeps the project on screen.
+          setResult((prev) =>
+            prev?.id === projectId && prev.project
+              ? prev
+              : { id: projectId, error: errorMessage(err, 'Could not load this project.') },
+          );
         }
       },
     );
@@ -162,16 +180,20 @@ export const ProjectDetailPage: React.FC = () => {
   const current = result && result.id === projectId ? result : null;
   const project = current?.project ?? null;
 
-  // Attempt live viewer load for Writing & Research while in_progress / in_review
+  // Live document viewer (PRJ-010) for Writing and Research while work is underway.
+  const viewerProjectId = project?.id;
+  const viewerWanted =
+    !!project &&
+    (project.progressMechanism === 'viewer' ||
+      (!project.progressMechanism && (project.prdCategory === 'writing' || project.prdCategory === 'research'))) &&
+    (project.prdStatus === 'in_progress' || project.prdStatus === 'in_review');
   useEffect(() => {
-    if (!project) return;
-    const isDoc = project.prdCategory === 'writing' || project.prdCategory === 'research';
-    if (!isDoc || (project.prdStatus !== 'in_progress' && project.prdStatus !== 'in_review')) return;
+    if (!viewerProjectId || !viewerWanted) return;
     let cancelled = false;
-    apiClient
-      .get<{ html?: string }>(`/projects/${encodeURIComponent(project.id)}/viewer`)
+    workService
+      .getViewer(viewerProjectId)
       .then((res) => {
-        if (!cancelled && res?.html) setViewerHtml(res.html);
+        if (!cancelled && typeof res?.html === 'string' && res.html) setViewerHtml(res.html);
       })
       .catch(() => {
         if (!cancelled) setViewerUnavailable(true);
@@ -179,12 +201,23 @@ export const ProjectDetailPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [project]);
+  }, [viewerProjectId, viewerWanted]);
 
-  const refresh = useCallback(() => {
-    setResult(null);
-    setReloadKey((k) => k + 1);
-  }, []);
+  /** Refetches the project without clearing the page, so open dialogs and the confirming state survive. */
+  const refresh = useCallback(
+    () =>
+      new Promise<void>((resolve) => {
+        reloadDoneRef.current?.();
+        reloadDoneRef.current = resolve;
+        setReloadKey((k) => k + 1);
+      }),
+    [],
+  );
+
+  const payment = usePaymentConfirmation(projectId, {
+    isAwaitingPayment: !project || project.prdStatus === 'awaiting_payment',
+    refresh,
+  });
 
   if (!projectId || current?.notFound) {
     return <NotFoundPage />;
@@ -215,24 +248,45 @@ export const ProjectDetailPage: React.FC = () => {
   }
 
   const st = project.prdStatus;
-  const canSelfCancel = st === 'awaiting_quote' || st === 'awaiting_payment';
+  // PRJ-003 `allowedActions` is the source of truth when present; before payment only otherwise (BR-009).
+  const canSelfCancel =
+    (st === 'awaiting_quote' || st === 'awaiting_payment') &&
+    (!project.allowedActions || project.allowedActions.includes('cancel')) &&
+    payment.state === 'idle';
   const catConfig = getPrdCategory(project.prdCategory);
   const freeRevisionsLeft = Math.max(0, 3 - project.revisionCount);
+  const flagsMax = project.flagsMax || 3;
+  // Experts that can be rated need a `ref` (PRJ-005 ratingPrompt, or PRJ-003 experts once it carries one).
+  const rateableExperts =
+    ratingExperts ?? (project.experts ?? []).filter((e): e is { label: string; ref: string } => typeof e.ref === 'string');
+  const anyExpertStars = Object.values(expertStars).some((n) => n > 0);
 
   const handleCancelProject = async () => {
     setCancelBusy(true);
     setCancelError(null);
     try {
-      const updated = await workService.cancelProject(project.id);
+      const res = await workService.cancelProject(project.id);
+      // PRJ-004 returns a partial project; show it as cancelled now and refetch the rest.
+      const updated: Project = {
+        ...project,
+        status: 'CANCELLED',
+        prdStatus: 'cancelled',
+        cancelledAt: res.cancelledAt ?? new Date().toISOString(),
+      };
       setResult({ id: project.id, project: updated });
       rememberProject(updated);
       setCancelOpen(false);
+      void refresh();
     } catch (err) {
       if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
-        setCancelError('Self-serve cancellation is not available yet. Please contact Support if you need to cancel.');
+        setCancelError('Cancelling here is not available yet. Please contact Support if you need to cancel.');
       } else if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
-        refresh();
-        setCancelError(errorMessage(err));
+        void refresh();
+        setCancelError(
+          err.code === 'CANCEL_NOT_ALLOWED'
+            ? 'This task can no longer be cancelled here. Please contact Support.'
+            : errorMessage(err, 'A payment for this task is in progress. Please wait a moment and try again.'),
+        );
       } else {
         setCancelError(errorMessage(err, 'Could not cancel this task right now.'));
       }
@@ -251,16 +305,25 @@ export const ProjectDetailPage: React.FC = () => {
     setFlagError(null);
     try {
       const res = await workService.raiseFlag(project.id, flagReason, flagDetail.trim());
-      track('flag_raised', { reason: flagReason, flag_number: res.flagCount });
+      const used = typeof res?.flags?.used === 'number' ? res.flags.used : project.flagCount + 1;
+      const max = typeof res?.flags?.max === 'number' ? res.flags.max : flagsMax;
+      track('flag_raised', { reason: flagReason, flag_number: res?.flagNumber ?? used });
       setResult((prev) =>
-        prev?.project ? { ...prev, project: { ...prev.project, flagCount: res.flagCount } } : prev,
+        prev?.project ? { ...prev, project: { ...prev.project, flagCount: used, flagsMax: max } } : prev,
       );
       setFlagDetail('');
-      setFlagConfirmed(true);
+      setFlagConfirmed(
+        res?.ticket?.reference
+          ? `${res.message ?? 'Thanks. Someone will respond within 2 hours.'} Support reference: ${res.ticket.reference}.`
+          : res?.message ?? 'Thanks. Someone will respond within 2 hours.',
+      );
       setFlagOpen(false);
     } catch (err) {
-      if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
-        setFlagError('Project flagging is not available yet. You can contact Support directly.');
+      if (err instanceof ApiError && err.code === 'FLAGS_EXHAUSTED') {
+        setResult((prev) => (prev?.project ? { ...prev, project: { ...prev.project, flagCount: flagsMax } } : prev));
+        setFlagOpen(false);
+      } else if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
+        setFlagError('Flagging is not available yet. You can contact Support directly.');
       } else {
         setFlagError(errorMessage(err, 'Could not raise a flag right now.'));
       }
@@ -272,18 +335,18 @@ export const ProjectDetailPage: React.FC = () => {
   const handleDownloadInvoice = async () => {
     setInvoiceMsg(null);
     try {
-      const blob = await apiClient.download(`/projects/${encodeURIComponent(project.id)}/invoice`);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${project.invoiceNumber ?? project.projectCode}-invoice.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      // PAY-003 returns JSON with a short-lived signed PDF link.
+      const invoice = await workService.getInvoice(project.id);
+      if (!invoice || typeof invoice.url !== 'string' || !/^https:\/\//.test(invoice.url)) {
+        setInvoiceMsg('Your invoice is not ready yet. Please try again in a few minutes.');
+        return;
+      }
+      window.open(invoice.url, '_blank', 'noopener,noreferrer');
     } catch (err) {
-      if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
-        setInvoiceMsg('GST invoice PDF download is not available yet.');
+      if (err instanceof ApiError && (err.isNotConnected || err.status === 501)) {
+        setInvoiceMsg('Invoice download is not available yet.');
+      } else if (err instanceof ApiError && err.status === 404) {
+        setInvoiceMsg('Your invoice is not ready yet. Please try again in a few minutes.');
       } else {
         setInvoiceMsg(errorMessage(err, 'Could not download invoice.'));
       }
@@ -291,16 +354,19 @@ export const ProjectDetailPage: React.FC = () => {
   };
 
   const handleRateSubmit = async () => {
-    if (!coordStars && !expertStars) return;
+    if (!coordStars && !anyExpertStars) return;
     setRatingBusy(true);
     setRatingError(null);
+    const experts = rateableExperts
+      .filter((e) => (expertStars[e.ref] ?? 0) > 0)
+      .map((e) => ({ ref: e.ref, stars: expertStars[e.ref] }));
     try {
       await workService.rateProject(project.id, {
-        coordinatorStars: coordStars || undefined,
-        expertRatings: expertStars ? [{ expertLabel: catConfig.expertLabel, stars: expertStars }] : undefined,
+        ...(coordStars ? { coordinator: { stars: coordStars } } : {}),
+        ...(experts.length ? { experts } : {}),
       });
       if (coordStars) track('rating_submitted', { subject_type: 'coordinator', stars: coordStars });
-      if (expertStars) track('rating_submitted', { subject_type: 'expert', stars: expertStars });
+      experts.forEach((e) => track('rating_submitted', { subject_type: 'expert', stars: e.stars }));
       setRatingSaved(true);
     } catch (err) {
       if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
@@ -412,6 +478,11 @@ export const ProjectDetailPage: React.FC = () => {
           </div>
 
           {/* STATUS-SPECIFIC ACTION BLOCKS */}
+          {actionNotice && (
+            <div role="status" className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 text-xs sm:text-sm text-emerald-900 dark:text-emerald-200">
+              {actionNotice}
+            </div>
+          )}
 
           {st === 'awaiting_quote' && (
             <div className="p-5 rounded-2xl bg-blue-50/70 dark:bg-blue-950/25 border border-blue-200 dark:border-blue-900/60 text-sm text-blue-950 dark:text-blue-100 flex items-start gap-3">
@@ -425,7 +496,49 @@ export const ProjectDetailPage: React.FC = () => {
             </div>
           )}
 
-          {st === 'awaiting_payment' && (
+          {st === 'awaiting_payment' && payment.state !== 'idle' && payment.state !== 'failed' && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-5 rounded-2xl bg-white dark:bg-[#121216] border-2 border-emerald-500/60 shadow-xs space-y-3"
+            >
+              <div className="flex items-center gap-2">
+                {payment.state === 'slow' ? (
+                  <ShieldCheck className="w-5 h-5 text-amber-500" />
+                ) : (
+                  <Loader2 className="w-5 h-5 text-emerald-600 animate-spin" />
+                )}
+                <p className="font-bold text-slate-950 dark:text-white">
+                  {payment.state === 'slow' ? 'Still confirming your payment' : 'Confirming your payment'}
+                </p>
+              </div>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-400">
+                {payment.state === 'slow'
+                  ? 'This is taking longer than usual. Your project moves to In progress as soon as we confirm it. You do not need to pay again.'
+                  : 'This usually takes under a minute. Work starts as soon as it is confirmed.'}
+              </p>
+              {payment.state === 'slow' && (
+                <button
+                  type="button"
+                  onClick={payment.checkNow}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold cursor-pointer"
+                >
+                  Check again
+                </button>
+              )}
+            </div>
+          )}
+
+          {st === 'awaiting_payment' && payment.state === 'failed' && (
+            <div role="alert" className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 text-xs sm:text-sm text-rose-800 dark:text-rose-200 flex items-start justify-between gap-3">
+              <span>Your payment did not go through. No money was taken for this attempt. You can try again below.</span>
+              <button type="button" onClick={payment.dismissFailure} className="min-h-[44px] px-2 font-semibold underline cursor-pointer shrink-0">
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {st === 'awaiting_payment' && (payment.state === 'idle' || payment.state === 'failed') && (
             <div className="p-5 rounded-2xl bg-white dark:bg-[#121216] border-2 border-[#EE6B50]/60 shadow-xs space-y-3">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#D95236] dark:text-[#FA795C]">
@@ -441,9 +554,13 @@ export const ProjectDetailPage: React.FC = () => {
               {project.quote ? (
                 <>
                   <p className="text-3xl font-extrabold text-slate-950 dark:text-white">
-                    {formatMoney(project.quote.price.amountMinor)}
+                    {formatMoney(project.quote.price.amountMinor, project.quote.price.currency)}
                   </p>
-                  {project.quote.deliveryDurationHours && (
+                  {project.quote.deliveryCommitmentUtc ? (
+                    <p className="text-xs text-slate-600 dark:text-zinc-400">
+                      Delivery by {formatDateTime(project.quote.deliveryCommitmentUtc)}
+                    </p>
+                  ) : project.quote.deliveryDurationHours && (
                     <p className="text-xs text-slate-600 dark:text-zinc-400">
                       Delivery commitment: {project.quote.deliveryDurationHours} hours from payment
                     </p>
@@ -459,7 +576,7 @@ export const ProjectDetailPage: React.FC = () => {
                     className="min-h-[44px] w-full px-5 py-2.5 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:brightness-105 cursor-pointer"
                   >
                     <CreditCard className="w-4 h-4" />
-                    <span>Pay now ({formatMoney(project.quote.price.amountMinor)})</span>
+                    <span>Pay now ({formatMoney(project.quote.price.amountMinor, project.quote.price.currency)})</span>
                   </button>
                 </>
               ) : (
@@ -482,7 +599,7 @@ export const ProjectDetailPage: React.FC = () => {
                 <div>
                   <span className="text-xs text-slate-500 dark:text-zinc-400 block">Amount paid</span>
                   <span className="font-bold text-slate-950 dark:text-white">
-                    {project.quote ? formatMoney(project.quote.price.amountMinor) : 'Paid'}
+                    {project.quote ? formatMoney(project.quote.price.amountMinor, project.quote.price.currency) : 'Paid'}
                   </span>
                 </div>
                 <button
@@ -524,11 +641,11 @@ export const ProjectDetailPage: React.FC = () => {
                 ) : (
                   <NotAvailable
                     compact
-                    title="Live progress updates not available yet"
+                    title="No progress update yet"
                     description={
-                      project.prdCategory === 'writing' || project.prdCategory === 'research'
-                        ? 'Sanitised in-app document preview and progress milestones appear here once live tracking is connected.'
-                        : 'Coordinator progress updates and stage percentage appear here once live tracking is connected.'
+                      viewerWanted
+                        ? 'You will see the work in progress here as it is written. Your Coordinator will also post updates in the chat.'
+                        : 'Your Coordinator will post progress updates here and in the chat.'
                     }
                   />
                 )}
@@ -539,17 +656,22 @@ export const ProjectDetailPage: React.FC = () => {
                     dangerouslySetInnerHTML={{ __html: sanitizeViewerHtml(viewerHtml) }}
                   />
                 )}
-                {viewerUnavailable && !project.progressLabel && null}
+                {viewerUnavailable && viewerWanted && !viewerHtml && (
+                  <p className="text-xs text-slate-500 dark:text-zinc-400">The live preview is not available yet.</p>
+                )}
+                {(st === 'in_progress' || st === 'in_review') && !viewerWanted && (
+                  <ProjectFilesPanel projectId={project.id} kind="snapshots" />
+                )}
               </div>
 
               {/* Flagging ("Something wrong?", max 3, PRD 9.3 & FR-PR-008) */}
               <div className="pt-3 border-t border-slate-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
                 {flagConfirmed && (
-                  <p className="w-full text-emerald-700 dark:text-emerald-400 font-medium">
-                    Escalated. Someone will respond within 2 hours.
+                  <p role="status" className="w-full text-emerald-700 dark:text-emerald-400 font-medium">
+                    {flagConfirmed}
                   </p>
                 )}
-                {project.flagCount >= 3 ? (
+                {project.flagCount >= flagsMax ? (
                   <button
                     type="button"
                     onClick={() => navigate('/support')}
@@ -596,12 +718,7 @@ export const ProjectDetailPage: React.FC = () => {
                 </p>
               </div>
 
-              <NotAvailable
-                compact
-                icon={FileText}
-                title="Deliverable preview and quality report"
-                description="Final deliverable previews and originality reports appear here once delivery tracking is connected."
-              />
+              <ProjectFilesPanel projectId={project.id} kind="delivered" icon={FileText} />
 
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <button
@@ -653,12 +770,7 @@ export const ProjectDetailPage: React.FC = () => {
               </div>
               {invoiceMsg && <p className="text-xs text-amber-700 dark:text-amber-300">{invoiceMsg}</p>}
 
-              <NotAvailable
-                compact
-                icon={Download}
-                title="Final deliverables"
-                description="Signed download links for your approved files and quality report will appear here."
-              />
+              <ProjectFilesPanel projectId={project.id} kind="completed" icon={Download} />
 
               {/* Skippable Rating Prompt (PRD 9.4 step 5) */}
               {!ratingSaved && (
@@ -686,26 +798,28 @@ export const ProjectDetailPage: React.FC = () => {
                       ))}
                     </div>
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-slate-600 dark:text-zinc-400">{catConfig.expertLabel}</span>
-                    <div className="flex items-center gap-1">
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          aria-label={`Rate ${catConfig.expertLabel} ${n} stars`}
-                          onClick={() => setExpertStars(n)}
-                          className="p-1 cursor-pointer"
-                        >
-                          <Star
-                            className={`w-4 h-4 ${
-                              n <= expertStars ? 'fill-amber-400 text-amber-400' : 'text-slate-300 dark:text-zinc-600'
-                            }`}
-                          />
-                        </button>
-                      ))}
+                  {rateableExperts.map((expert) => (
+                    <div key={expert.ref} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-600 dark:text-zinc-400">{expert.label || catConfig.expertLabel}</span>
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            aria-label={`Rate ${expert.label || catConfig.expertLabel} ${n} stars`}
+                            onClick={() => setExpertStars((prev) => ({ ...prev, [expert.ref]: n }))}
+                            className="p-1 cursor-pointer"
+                          >
+                            <Star
+                              className={`w-4 h-4 ${
+                                n <= (expertStars[expert.ref] ?? 0) ? 'fill-amber-400 text-amber-400' : 'text-slate-300 dark:text-zinc-600'
+                              }`}
+                            />
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  ))}
                   {ratingError && <p className="text-xs text-amber-700 dark:text-amber-300">{ratingError}</p>}
                   <div className="flex justify-end gap-2">
                     <button
@@ -717,7 +831,7 @@ export const ProjectDetailPage: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      disabled={ratingBusy || (!coordStars && !expertStars)}
+                      disabled={ratingBusy || (!coordStars && !anyExpertStars)}
                       onClick={() => void handleRateSubmit()}
                       className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold disabled:opacity-40 cursor-pointer"
                     >
@@ -884,7 +998,7 @@ export const ProjectDetailPage: React.FC = () => {
           Something wrong?
         </h2>
         <p className="mt-1 text-xs text-slate-600 dark:text-zinc-400">
-          Raising a flag prioritises your project for review. Flag {Math.min(3, project.flagCount + 1)} of 3.
+          Raising a flag puts your project in front of a senior team member. Flag {Math.min(flagsMax, project.flagCount + 1)} of {flagsMax}.
         </p>
 
         <form onSubmit={handleFlagSubmit} className="mt-4 space-y-4">
@@ -895,12 +1009,12 @@ export const ProjectDetailPage: React.FC = () => {
             <select
               id="flag-reason"
               value={flagReason}
-              onChange={(e) => setFlagReason(e.target.value)}
+              onChange={(e) => setFlagReason(e.target.value as ApiFlagReason)}
               className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-sm"
             >
               {FLAG_REASONS.map((r) => (
-                <option key={r} value={r}>
-                  {r}
+                <option key={r.slug} value={r.slug}>
+                  {r.label}
                 </option>
               ))}
             </select>
@@ -951,8 +1065,12 @@ export const ProjectDetailPage: React.FC = () => {
         project={project}
         isOpen={payOpen}
         onClose={() => setPayOpen(false)}
-        onRefreshProject={refresh}
-        creditBalanceInr={creditBalanceInr}
+        onRefreshProject={() => void refresh()}
+        onCheckoutSuccess={(orderId) => {
+          setPayOpen(false);
+          payment.start(orderId);
+        }}
+        creditBalanceInrMinor={creditBalanceInrMinor}
         segment={currentUser?.segment}
       />
 
@@ -960,9 +1078,18 @@ export const ProjectDetailPage: React.FC = () => {
         project={project}
         isOpen={approveOpen}
         onClose={() => setApproveOpen(false)}
-        onApproved={(updated) => {
-          setResult({ id: updated.id, project: updated });
+        onApproved={(res: ApiApproveResponse) => {
+          const updated: Project = {
+            ...project,
+            status: 'COMPLETED',
+            prdStatus: 'completed',
+            approvedAt: res.approvedAt ?? new Date().toISOString(),
+          };
+          setResult({ id: project.id, project: updated });
           rememberProject(updated);
+          const experts = res.ratingPrompt?.experts?.filter((e) => typeof e?.ref === 'string');
+          if (experts?.length) setRatingExperts(experts);
+          void refresh();
         }}
       />
 
@@ -970,9 +1097,9 @@ export const ProjectDetailPage: React.FC = () => {
         project={project}
         isOpen={revisionOpen}
         onClose={() => setRevisionOpen(false)}
-        onSubmitted={(updated) => {
-          setResult({ id: updated.id, project: updated });
-          rememberProject(updated);
+        onSubmitted={(message) => {
+          setActionNotice(message ?? 'Your revision request is sent. Your Coordinator will reply in the chat.');
+          void refresh();
         }}
       />
     </div>

@@ -1,8 +1,8 @@
-/* Request a revision (PRD 9.4: min 20 chars, optional file, 3 free then quoted separately). */
+/* Request a revision (PRD 9.4, PRJ-006: min 20 chars, optional files, 3 free, then a change request quoted separately). */
 import React, { useRef, useState } from 'react';
 import { Loader2, Paperclip, UploadCloud, X } from 'lucide-react';
 import type { Project } from '../../types';
-import { ApiError, chatService, errorMessage, formatBytes, workService } from '../../services';
+import { ApiError, errorMessage, formatBytes, workService } from '../../services';
 import { ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, validateNewAttachments } from '../../lib/attachments';
 import { Dialog } from '../common/Dialog';
 import { track } from '../../lib/analytics';
@@ -11,7 +11,8 @@ interface RequestChangesModalProps {
   project: Project;
   isOpen: boolean;
   onClose: () => void;
-  onSubmitted?: (updated: Project) => void;
+  /** Called after the request is accepted. `message` is the server's confirmation for change requests. */
+  onSubmitted?: (message?: string) => void;
 }
 
 const MIN_FEEDBACK_CHARS = 20;
@@ -29,8 +30,9 @@ export const RequestChangesModal: React.FC<RequestChangesModalProps> = ({
   const [notConnected, setNotConnected] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const [exhausted, setExhausted] = useState(false);
   const freeRemaining = Math.max(0, 3 - project.revisionCount);
-  const beyondFree = project.revisionCount >= 3;
+  const beyondFree = exhausted || project.revisionCount >= 3;
   const trimmedLen = feedback.trim().length;
 
   const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -57,16 +59,24 @@ export const RequestChangesModal: React.FC<RequestChangesModalProps> = ({
     try {
       const attachmentIds: string[] = [];
       for (const f of files) {
-        attachmentIds.push((await chatService.uploadAttachment(project.id, f)).id);
+        attachmentIds.push((await workService.uploadRevisionAttachment(project.id, f)).id);
       }
-      const updated = await workService.requestRevision(project.id, feedback.trim(), attachmentIds);
-      track('revision_requested', { revision_number: project.revisionCount + 1 });
+      let message: string | undefined;
+      if (beyondFree) {
+        message = (await workService.requestChange(project.id, feedback.trim(), attachmentIds)).message;
+      } else {
+        await workService.requestRevision(project.id, feedback.trim(), attachmentIds);
+        track('revision_requested', { revision_number: project.revisionCount + 1 });
+      }
       setFeedback('');
       setFiles([]);
-      onSubmitted?.(updated);
+      onSubmitted?.(message);
       onClose();
     } catch (err) {
-      if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
+      if (err instanceof ApiError && err.code === 'REVISIONS_EXHAUSTED') {
+        setExhausted(true);
+        setError('Your three free revisions are used. You can send this as a change request, quoted separately.');
+      } else if (err instanceof ApiError && (err.isNotConnected || err.status === 404 || err.status === 501)) {
         setNotConnected(true);
       } else {
         setError(errorMessage(err, 'Could not send your revision request. Please try again.'));
@@ -149,7 +159,7 @@ export const RequestChangesModal: React.FC<RequestChangesModalProps> = ({
 
         {notConnected && (
           <div role="status" className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200">
-            Revision submission is not available yet.
+            {beyondFree ? 'Change requests are not available yet.' : 'Revision requests are not available yet.'}
           </div>
         )}
 

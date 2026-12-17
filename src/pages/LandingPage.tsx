@@ -14,7 +14,6 @@ import { WorkCategoriesShowcase } from '../components/landing/WorkCategoriesShow
 import { ScrollBlurSection } from '../components/landing/ScrollBlurSection';
 import { BackgroundMesh } from '../components/landing/BackgroundMesh';
 import { PublicFooter } from '../components/common/PublicFooter';
-import { Cards } from '../components/ui/cards';
 
 const FREELANCER_PAIN_POINTS = [
   'Sorting through bids',
@@ -42,12 +41,30 @@ const SIX_BENEFITS = [
     copy: 'A single upfront quote. No bidding, no surprises.',
   },
   {
-    title: 'Money-back guarantee',
-    copy: 'If we cannot make it right, you get a refund under our guarantee.',
+    title: 'Refunds when we fall short',
+    copy: 'If the work misses the agreed brief, you can get a partial or full refund under our Refund Policy.',
   },
   {
     title: 'Delivery you can plan around',
     copy: 'Every quote comes with a delivery time we commit to.',
+  },
+];
+
+const WORKSPACE_PANELS = [
+  {
+    icon: FileCheck2,
+    title: 'Your fixed quote',
+    copy: 'See one price and a delivery time, then pay online when you are ready.',
+  },
+  {
+    icon: Eye,
+    title: 'Progress and chat',
+    copy: 'Follow the work as it moves and talk to your Coordinator in one thread.',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Checked delivery',
+    copy: 'Review the delivery, ask for a revision, or approve to unlock your final files.',
   },
 ];
 
@@ -84,8 +101,8 @@ const TRUST_CARDS = [
   },
   {
     icon: CheckCircle2,
-    title: 'Money-back guarantee',
-    copy: 'If we cannot make it right, you are covered by our guarantee.',
+    title: 'Refunds when we fall short',
+    copy: 'If the work misses the agreed brief, you can get a partial or full refund under our Refund Policy.',
   },
   {
     icon: Lock,
@@ -355,8 +372,18 @@ export const LandingPage: React.FC = () => {
           <p className="mt-2.5 text-sm sm:text-base text-slate-600 dark:text-zinc-300 max-w-2xl mx-auto">
             Track live progress, review your fixed quote, and receive quality-checked deliverables in one place.
           </p>
-          <div className="mt-6 relative w-full max-w-[1300px] mx-auto pt-2 pb-4 overflow-visible">
-            <Cards />
+          {/* Plain description of the workspace. No sample numbers, dates or features outside V1 (PRD 7, BR-034). */}
+          <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-5xl mx-auto text-left">
+            {WORKSPACE_PANELS.map((panel) => (
+              <div
+                key={panel.title}
+                className="p-5 rounded-2xl bg-white dark:bg-[#121216] border border-slate-200 dark:border-zinc-800 shadow-xs"
+              >
+                <panel.icon className="w-5 h-5 text-[#D95236] dark:text-[#FA795C]" aria-hidden="true" />
+                <h3 className="mt-3 text-base font-bold text-slate-950 dark:text-white">{panel.title}</h3>
+                <p className="mt-1.5 text-sm text-slate-600 dark:text-zinc-300 leading-relaxed">{panel.copy}</p>
+              </div>
+            ))}
           </div>
         </div>
       </section>

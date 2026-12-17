@@ -65,7 +65,6 @@ const NEXT_STEP: Record<ProjectStatus, string> = {
 };
 
 const ACTION: Partial<Record<ProjectStatus, string>> = {
-  DRAFT: 'Finish draft',
   AWAITING_PAYMENT: 'Pay now',
   DELIVERED: 'Review',
 };
@@ -98,8 +97,8 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({ project, onOpen }) => 
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
             <span className={`inline-flex items-center text-[11px] font-medium px-2.5 py-0.5 rounded-full ${CATEGORY_PILL[project.category] ?? CATEGORY_PILL_DEFAULT}`}>
-              <CategoryIcon category={project.category} size={11} className="mr-1" />
-              {categoryLabel(project.category)}
+              <CategoryIcon category={project.prdCategory} size={11} className="mr-1" />
+              {categoryLabel(project.prdCategory)}
             </span>
             <span className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${tone.pill}`}>
               <span className={`w-1.5 h-1.5 rounded-full ${tone.dot}`} />
@@ -134,7 +133,7 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({ project, onOpen }) => 
         <div className="flex items-center gap-2 flex-wrap text-[11px] text-slate-500 dark:text-zinc-400 font-normal pt-0.5">
           <div className="flex items-center gap-1 bg-slate-50 dark:bg-zinc-800/50 px-2 py-1 rounded-md">
             <ReceiptText size={11} />
-            <span>{project.quote ? formatMoney(project.quote.price.amountMinor) : isDraft ? 'Not sent yet' : 'Quote pending'}</span>
+            <span>{project.quote ? formatMoney(project.quote.price.amountMinor, project.quote.price.currency) : isDraft ? 'Not sent yet' : 'Quote pending'}</span>
           </div>
 
           <div className="flex items-center gap-1 bg-slate-50 dark:bg-zinc-800/50 px-2 py-1 rounded-md">

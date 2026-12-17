@@ -203,6 +203,8 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
   const fileRef = useRef<HTMLInputElement>(null);
   const stick = useRef(true);
   const lastId = chat.messages[chat.messages.length - 1]?.id;
+  const lastMessage = chat.messages[chat.messages.length - 1];
+  const latestAnnouncement = lastMessage && !lastMessage.isOwn ? `New message from ${lastMessage.senderLabel}` : '';
   const s = STYLES[variant];
 
   // Keep the view pinned to the newest message unless the reader scrolled up.
@@ -300,7 +302,11 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
       </div>
 
       {/* Messages feed, blended with the canvas */}
-      <div ref={scroller} onScroll={onScroll} className={`flex-1 min-h-0 overflow-y-auto flex flex-col ${s.feed}`} aria-live="polite">
+      <div ref={scroller} onScroll={onScroll} className={`flex-1 min-h-0 overflow-y-auto flex flex-col ${s.feed}`} role="log" aria-label="Messages">
+        {/* Only the newest message is announced, not the whole feed (AX-56). */}
+        <span className="sr-only" aria-live="polite" aria-atomic="true">
+          {latestAnnouncement}
+        </span>
         {variant === 'tab' && (
           <div className="text-center my-1">
             <span className="text-[11px] font-medium text-slate-400 dark:text-zinc-500 bg-stone-100/80 dark:bg-zinc-800/60 px-3 py-1 rounded-full">

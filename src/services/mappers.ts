@@ -11,6 +11,8 @@ import type {
   Project,
   ProjectAttachment,
   ProjectStatus,
+  SessionItem,
+  LoginEvent,
   SupportTicket,
   TicketStatus,
   UserProfile,
@@ -31,9 +33,15 @@ import {
 import type {
   ApiCategoryCard,
   ApiChatMessage,
+  ApiClientProject,
+  ApiClientSegment,
+  ApiLoginHistoryItem,
   ApiNotification,
   ApiProject,
   ApiProjectAttachment,
+  ApiProjectFile,
+  ApiProjectListItem,
+  ApiSession,
   ApiTicket,
   ApiUploadedFile,
   ApiUser,
@@ -199,11 +207,24 @@ const toStatus = (s: unknown): ProjectStatus => {
 
 /* ---------------- Money and dates ---------------- */
 
-const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2, minimumFractionDigits: 0 });
+const moneyFormatters = new Map<string, Intl.NumberFormat>();
 
-/** Formats integer paise as rupees, e.g. 4500000 -> "₹45,000". */
-export function formatMoney(amountMinor: number): string {
-  return inr.format(amountMinor / 100);
+/**
+ * Formats integer minor units in their own currency, e.g. (4500000, 'INR') -> "₹45,000".
+ * Every currency AssignX lists (PRD 14.2) has two decimal places.
+ */
+export function formatMoney(amountMinor: number, currency = 'INR'): string {
+  const code = (currency || 'INR').toUpperCase();
+  let fmt = moneyFormatters.get(code);
+  if (!fmt) {
+    try {
+      fmt = new Intl.NumberFormat('en-IN', { style: 'currency', currency: code, maximumFractionDigits: 2, minimumFractionDigits: 0 });
+    } catch {
+      fmt = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2, minimumFractionDigits: 0 });
+    }
+    moneyFormatters.set(code, fmt);
+  }
+  return fmt.format(amountMinor / 100);
 }
 
 export function formatDate(iso?: string): string {
@@ -265,24 +286,63 @@ const opt = (v: string | null | undefined): string | undefined => (v == null || 
 
 const SEGMENTS = new Set(['individual', 'business', 'agency', 'other']);
 
+/** Backend segments are uppercase enums (`ClientSegment`); the app uses lowercase. */
+function toAppSegment(raw: unknown): UserProfile['segment'] {
+  if (typeof raw !== 'string') return undefined;
+  const lower = raw.toLowerCase();
+  return SEGMENTS.has(lower) ? (lower as UserProfile['segment']) : undefined;
+}
+
+export function toApiSegment(segment: UserProfile['segment'] | '' | undefined): ApiClientSegment | undefined {
+  return segment ? (segment.toUpperCase() as ApiClientSegment) : undefined;
+}
+
 export function mapUser(raw: ApiUser): UserProfile {
   const fullName =
     opt(raw.fullName) || [raw.firstName, raw.lastName].filter(Boolean).join(' ').trim() || raw.email.split('@')[0];
-  const segment = raw.segment && SEGMENTS.has(raw.segment) ? (raw.segment as UserProfile['segment']) : undefined;
+  // Today segment and business name sit on `clientProfile`; ACC-001 moves them to the top level.
+  const profile = raw.clientProfile ?? null;
   return {
     id: raw.id,
     email: raw.email,
+    role: typeof raw.role === 'string' ? raw.role : undefined,
     fullName,
     firstName: opt(raw.firstName),
     lastName: opt(raw.lastName),
-    phoneE164: opt(raw.phoneE164),
+    phoneE164: opt(raw.whatsappE164) ?? opt(raw.phoneE164),
     dateOfBirth: opt(raw.dateOfBirth),
-    segment,
-    businessName: opt(raw.businessName),
-    gstin: opt(raw.gstin),
+    segment: toAppSegment(raw.segment ?? profile?.segment),
+    businessName: opt(raw.businessName) ?? opt(profile?.businessName),
+    gstin: opt(raw.gstin) ?? opt(profile?.gstin),
     avatarUrl: opt(raw.avatarUrl),
     timezone: opt(raw.timezone),
     createdAt: raw.createdAt,
+  };
+}
+
+/**
+ * Today `device` and `location` are made-up text when the user agent or IP is missing (FND-008),
+ * so only the raw user agent is trusted. The AUTH-004 shape (`ip`, `lastUsedAt`) sends a real `device`.
+ */
+export function mapSession(raw: ApiSession): SessionItem {
+  const ticketShape = 'lastUsedAt' in raw || 'ip' in raw;
+  return {
+    id: raw.id,
+    device: opt(raw.userAgent) ?? (ticketShape ? opt(raw.device) : undefined) ?? null,
+    ip: opt(raw.ip) ?? opt(raw.ipAddress) ?? null,
+    createdAt: raw.createdAt,
+    lastUsedAt: opt(raw.lastUsedAt),
+    isCurrent: Boolean(raw.isCurrent),
+  };
+}
+
+export function mapLoginEvent(raw: ApiLoginHistoryItem): LoginEvent {
+  return {
+    id: raw.id,
+    at: raw.at,
+    device: opt(raw.userAgent) ?? null,
+    ip: opt(raw.ip) ?? null,
+    success: typeof raw.success === 'boolean' ? raw.success : undefined,
   };
 }
 
@@ -312,16 +372,34 @@ export function mapProjectAttachment(raw: ApiProjectAttachment | ApiUploadedFile
 
 const TIMELINE: Record<string, Project['timelineType']> = { ASAP: 'asap', DEADLINE: 'deadline', FLEXIBLE: 'flexible' };
 
+function toUrgency(raw: unknown): UrgencyTier | undefined {
+  const v = typeof raw === 'string' ? raw.toLowerCase() : '';
+  return v === 'standard' || v === 'express' || v === 'urgent' ? v : undefined;
+}
+
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+
+const FREE_FLAGS = 3;
+
+/** First line of the brief that names the PRD category (written by the create flow; DM-001 replaces it). */
+export const BRIEF_CATEGORY_PREFIX = 'Category: ';
+
+/** Reads the PRD category the client picked from the brief, for categories the backend enum folds into OTHER. */
+function categoryFromBrief(brief: string | null | undefined): PrdCategorySlug | null {
+  if (!brief) return null;
+  const line = brief.split('\n').find((l) => l.startsWith(BRIEF_CATEGORY_PREFIX));
+  return line ? resolvePrdCategorySlug(line.slice(BRIEF_CATEGORY_PREFIX.length).trim()) : null;
+}
+
+/** Today's `/work/requests/:id` row (be prisma Project). Staff, budget and margin fields are not copied. */
 export function mapProject(raw: ApiProject): Project {
-  const quoteOk =
-    typeof raw.quoteAmountMinor === 'number' && raw.quoteAmountMinor > 0 && (raw.quoteCurrency ?? 'INR') === 'INR';
+  const quoteMinor = num(raw.quoteAmountMinor);
   const apiCat: WorkCategory = isCategory(raw.category) ? raw.category : 'OTHER';
-  const prdCategory = isPrdCategorySlug(raw.prdCategory) ? raw.prdCategory : fromApiCategory(apiCat);
+  const prdCategory = isPrdCategorySlug(raw.prdCategory)
+    ? raw.prdCategory
+    : (apiCat === 'OTHER' ? categoryFromBrief(raw.detailedDescription) : null) ?? fromApiCategory(apiCat);
   const status = toStatus(raw.status);
   const prdStatus = toPrdStatus(status);
-  const urgencyRaw = typeof raw.urgency === 'string' ? raw.urgency.toLowerCase() : '';
-  const urgency: UrgencyTier | undefined =
-    urgencyRaw === 'standard' || urgencyRaw === 'express' || urgencyRaw === 'urgent' ? urgencyRaw : undefined;
 
   return {
     id: raw.id,
@@ -338,34 +416,161 @@ export function mapProject(raw: ApiProject): Project {
     referenceLinks: Array.isArray(raw.referenceLinks) ? raw.referenceLinks : [],
     preferredTech: opt(raw.preferredTech),
     additionalNotes: opt(raw.additionalNotes),
-    urgency,
+    urgency: toUrgency(raw.urgency),
     timelineType: raw.timelineType ? TIMELINE[String(raw.timelineType).toUpperCase()] : undefined,
     deadlineDate: raw.deadlineDate ? raw.deadlineDate.slice(0, 10) : raw.deadlineUtc ? raw.deadlineUtc.slice(0, 10) : undefined,
     deadlineUtc: opt(raw.deadlineUtc),
     deadlineText: opt(raw.deadlineText),
     attachments: Array.isArray(raw.attachments) ? raw.attachments.map(mapProjectAttachment) : [],
-    quote: quoteOk
-      ? {
-          price: { amountMinor: raw.quoteAmountMinor as number, currency: 'INR' },
-          expiresAt: opt(raw.quoteExpiresAt),
-          note: opt(raw.quoteNote),
-          deliveryDurationHours: typeof raw.deliveryDurationHours === 'number' ? raw.deliveryDurationHours : undefined,
-        }
-      : undefined,
-    creditsAppliedInr: typeof raw.creditsAppliedInr === 'number' ? raw.creditsAppliedInr : undefined,
+    quote:
+      quoteMinor && quoteMinor > 0
+        ? {
+            price: { amountMinor: quoteMinor, currency: opt(raw.quoteCurrency) ?? 'INR' },
+            expiresAt: opt(raw.quoteExpiresAt),
+            note: opt(raw.quoteNote),
+            deliveryDurationHours: num(raw.deliveryDurationHours),
+          }
+        : undefined,
     invoiceNumber: opt(raw.invoiceNumber),
-    progressPercent: typeof raw.progressPercent === 'number' ? raw.progressPercent : undefined,
+    progressPercent: num(raw.progressPercent),
     progressLabel: opt(raw.progressLabel),
     progressUpdatedAt: opt(raw.progressUpdatedAt),
-    flagCount: typeof raw.flagCount === 'number' ? raw.flagCount : 0,
-    revisionCount: typeof raw.revisionCount === 'number' ? raw.revisionCount : 0,
-    unreadCount: typeof raw.unreadCount === 'number' ? raw.unreadCount : 0,
+    flagCount: num(raw.flagCount) ?? 0,
+    flagsMax: FREE_FLAGS,
+    revisionCount: num(raw.revisionCount) ?? 0,
+    unreadCount: num(raw.unreadCount) ?? 0,
     paidAt: opt(raw.paidAt),
     deliveredAt: opt(raw.deliveredAt),
     approvedAt: opt(raw.approvedAt),
     cancelledAt: opt(raw.cancelledAt),
     cancellationReason: opt(raw.cancellationReason),
     refundStatus: opt(raw.refundStatus),
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+  };
+}
+
+function mapProjectFile(raw: ApiProjectFile): ProjectAttachment {
+  return {
+    id: raw.id,
+    name: raw.fileName,
+    type: raw.mimeType ?? '',
+    sizeBytes: num(raw.sizeBytes) ?? 0,
+    // Files are fetched through signed URLs (PRJ-009), never linked directly.
+    url: null,
+    uploadedAt: opt(raw.createdAt),
+  };
+}
+
+function slugToCategory(slug: string | undefined | null): { prdCategory: PrdCategorySlug; category: WorkCategory } {
+  const prdCategory = resolvePrdCategorySlug(slug ?? '') ?? 'other';
+  return { prdCategory, category: toApiCategory(prdCategory) };
+}
+
+function answerText(value: unknown): string {
+  if (Array.isArray(value)) return value.map(String).join(', ');
+  if (value === null || value === undefined) return '';
+  return String(value);
+}
+
+/** PRJ-003 client project (nested blocks) to the app shape. */
+export function mapClientProject(raw: ApiClientProject): Project {
+  const { prdCategory, category } = slugToCategory(raw.category?.slug);
+  const status = toStatus(raw.status);
+  const brief = raw.brief ?? null;
+  const answers = Array.isArray(brief?.answers) ? brief.answers : [];
+  const answerLines = answers
+    .map((a) => (a && typeof a.label === 'string' ? `${a.label}: ${answerText(a.value)}` : ''))
+    .filter((line) => line && !line.endsWith(': '));
+  const quote = raw.quote;
+  const quoteMinor = num(quote?.amountMinor);
+  const credits = quote?.credits;
+  const mechanism = raw.progress?.mechanism ?? raw.category?.liveProgress;
+
+  return {
+    id: raw.id,
+    projectCode: raw.code,
+    title: raw.title || 'Untitled task',
+    category,
+    prdCategory,
+    status,
+    prdStatus: toPrdStatus(status),
+    outcomeDescription: brief?.description ?? '',
+    detailedDescription: answerLines.length ? answerLines.join('\n') : undefined,
+    categoryAnswers: answers.length ? Object.fromEntries(answers.map((a) => [a.key, a.value])) : undefined,
+    requiredFeatures: [],
+    referenceLinks: [],
+    additionalNotes: opt(brief?.extraNotes),
+    urgency: toUrgency(brief?.urgency),
+    deadlineDate: brief?.deadlineUtc ? brief.deadlineUtc.slice(0, 10) : undefined,
+    deadlineUtc: opt(brief?.deadlineUtc),
+    attachments: Array.isArray(brief?.attachments) ? brief.attachments.map(mapProjectFile) : [],
+    quote:
+      quote && quoteMinor && quoteMinor > 0
+        ? {
+            price: { amountMinor: quoteMinor, currency: quote.currency || 'INR' },
+            expiresAt: opt(quote.expiresAt),
+            note: opt(quote.note),
+            deliveryDurationHours: num(quote.deliveryDurationHours),
+            deliveryCommitmentUtc: opt(quote.deliveryCommitmentUtc),
+            credits:
+              credits && num(credits.availableInrMinor) !== undefined && num(credits.maxApplicableMinor) !== undefined
+                ? { availableInrMinor: credits.availableInrMinor, maxApplicableMinor: credits.maxApplicableMinor }
+                : undefined,
+          }
+        : undefined,
+    creditsAppliedInrMinor: num(raw.payment?.creditsAppliedInrMinor),
+    invoiceNumber: opt(raw.payment?.invoice?.number),
+    allowedActions: Array.isArray(raw.allowedActions) ? raw.allowedActions.filter((a) => typeof a === 'string') : undefined,
+    experts: Array.isArray(raw.experts)
+      ? raw.experts.filter((e) => e && typeof e.label === 'string').map((e) => ({ label: e.label, ref: opt(e.ref) }))
+      : undefined,
+    progressPercent: num(raw.progress?.percent),
+    progressLabel: opt(raw.progress?.label),
+    progressUpdatedAt: opt(raw.progress?.updatedAt),
+    progressMechanism: mechanism === 'viewer' || mechanism === 'snapshots' ? mechanism : undefined,
+    flagCount: num(raw.flags?.used) ?? 0,
+    flagsMax: num(raw.flags?.max) ?? FREE_FLAGS,
+    revisionCount: num(raw.revisions?.used) ?? 0,
+    unreadCount: raw.hasUnread ? 1 : 0,
+    paidAt: opt(raw.payment?.paidAt),
+    deliveredAt: opt(raw.delivery?.deliveredAt),
+    approvedAt: opt(raw.completion?.approvedAt),
+    cancelledAt: opt(raw.cancellation?.cancelledAt),
+    cancellationReason: opt(raw.cancellation?.reason),
+    refundStatus: opt(raw.cancellation?.refund?.status),
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+  };
+}
+
+/** PRJ-002 list item to the app shape. Fields the list does not carry stay empty. */
+export function mapProjectListItem(raw: ApiProjectListItem): Project {
+  const { prdCategory, category } = slugToCategory(raw.category?.slug);
+  const status = toStatus(raw.status);
+  const quoteMinor = num(raw.quote?.amountMinor);
+  return {
+    id: raw.id,
+    projectCode: raw.code,
+    title: raw.title || 'Untitled task',
+    category,
+    prdCategory,
+    status,
+    prdStatus: toPrdStatus(status),
+    outcomeDescription: '',
+    requiredFeatures: [],
+    referenceLinks: [],
+    deadlineDate: raw.deadlineUtc ? raw.deadlineUtc.slice(0, 10) : undefined,
+    deadlineUtc: opt(raw.deadlineUtc),
+    attachments: [],
+    quote:
+      raw.quote && quoteMinor && quoteMinor > 0
+        ? { price: { amountMinor: quoteMinor, currency: raw.quote.currency || 'INR' } }
+        : undefined,
+    flagCount: 0,
+    flagsMax: FREE_FLAGS,
+    revisionCount: 0,
+    unreadCount: raw.hasUnread ? 1 : 0,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
   };
@@ -386,7 +591,7 @@ export function mapNotification(raw: ApiNotification): NotificationItem {
     projectTitle: opt(raw.projectTitle),
     createdAt: raw.createdAt,
     isRead: Boolean(raw.isRead),
-    actionRoute: opt(raw.actionRoute),
+    actionRoute: opt(raw.actionRoute) ?? opt(raw.deepLink),
   };
 }
 

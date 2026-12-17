@@ -16,7 +16,7 @@ import {
 } from '../lib/accountValidation';
 import { track } from '../lib/analytics';
 
-type Step = 'email' | 'code' | 'two_fa' | 'register';
+type Step = 'email' | 'code' | 'register';
 
 const RESEND_SECONDS = 60;
 const MAX_OTP_ATTEMPTS = 5;
@@ -37,8 +37,7 @@ export const LoginPage: React.FC = () => {
   const [step, setStep] = useState<Step>('email');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
-  const [tempToken, setTempToken] = useState('');
-  const [twoFaCode, setTwoFaCode] = useState('');
+  const [signupToken, setSignupToken] = useState<string | undefined>(undefined);
   const [account, setAccount] = useState<AccountFormValues>(INITIAL_ACCOUNT_VALUES);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof AccountFormValues, string>>>({});
   const [crossSurfaceError, setCrossSurfaceError] = useState<string | null>(null);
@@ -69,9 +68,10 @@ export const LoginPage: React.FC = () => {
     }
   };
 
+  /** True when the email or phone belongs to a doer or staff account. Throws if the check fails (fail closed). */
   const checkCrossSurface = async (opts?: { email?: string; phoneE164?: string }): Promise<boolean> => {
     const res = await authService.checkIdentity(opts ?? { email: cleanEmail });
-    if (res.conflict || (res.exists && res.sameSurface === false)) {
+    if (res.conflict) {
       setCrossSurfaceError(CROSS_SURFACE_MSG);
       track('signup_blocked', { reason: 'cross_surface' });
       return true;
@@ -120,13 +120,14 @@ export const LoginPage: React.FC = () => {
         finish(res.user);
         return;
       }
-      if (res.kind === 'requires_2fa') {
-        setTempToken(res.tempToken);
-        setTwoFaCode('');
-        setStep('two_fa');
-        setNotice('Enter the 6-digit code from your authenticator app.');
+      if (res.kind === 'wrong_surface') {
+        setStep('email');
+        setNotice(null);
+        setCrossSurfaceError(CROSS_SURFACE_MSG);
+        track('signup_blocked', { reason: 'cross_surface' });
         return;
       }
+      setSignupToken(res.signupToken);
       setAccount({ ...INITIAL_ACCOUNT_VALUES, email: res.email });
       setFieldErrors({});
       setStep('register');
@@ -175,18 +176,22 @@ export const LoginPage: React.FC = () => {
           ? account.acquisitionOther.trim() || 'Other'
           : account.acquisitionSource || undefined;
 
-      const user = await authService.register({
-        email: cleanEmail,
-        fullName: account.fullName.trim(),
-        phoneE164: e164,
-        dateOfBirth: account.dateOfBirth,
-        segment: account.segment || undefined,
-        businessName:
-          account.segment === 'business' || account.segment === 'agency'
-            ? account.businessName.trim() || undefined
-            : undefined,
-        acquisitionSource,
-      });
+      const user = await authService.register(
+        {
+          email: cleanEmail,
+          fullName: account.fullName.trim(),
+          phoneE164: e164,
+          dateOfBirth: account.dateOfBirth,
+          segment: account.segment || undefined,
+          businessName:
+            account.segment === 'business' || account.segment === 'agency'
+              ? account.businessName.trim() || undefined
+              : undefined,
+          acquisitionSource,
+          notOnWhatsapp: account.notOnWhatsApp,
+        },
+        { signupToken },
+      );
 
       track('account_created', {
         segment: account.segment || undefined,
@@ -215,10 +220,6 @@ export const LoginPage: React.FC = () => {
     code: {
       title: 'Check your email',
       subtitle: `Enter the 6-digit code sent to ${cleanEmail}.`,
-    },
-    two_fa: {
-      title: 'Two-factor verification',
-      subtitle: 'Enter the 6-digit code from your authenticator app.',
     },
     register: {
       title: 'Complete your client profile',
@@ -388,74 +389,6 @@ export const LoginPage: React.FC = () => {
                       {resendIn > 0 ? `Resend in ${resendIn}s` : 'Resend code'}
                     </button>
                   </div>
-                </form>
-              )}
-
-              {step === 'two_fa' && (
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (loading || twoFaCode.length !== 6) return;
-                    setLoading(true);
-                    setError(null);
-                    try {
-                      const user = await authService.validate2fa(tempToken, twoFaCode);
-                      finish(user);
-                    } catch (err) {
-                      setTwoFaCode('');
-                      setError(errorMessage(err, 'Invalid authenticator code. Please try again.'));
-                    } finally {
-                      setLoading(false);
-                    }
-                  }}
-                  className="mt-5 space-y-4"
-                >
-                  <div>
-                    <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-2">
-                      Authenticator 6-digit code
-                    </span>
-                    <OtpInput
-                      value={twoFaCode}
-                      onChange={setTwoFaCode}
-                      onComplete={(submitted) => {
-                        if (loading || submitted.length !== 6) return;
-                        setLoading(true);
-                        setError(null);
-                        void authService
-                          .validate2fa(tempToken, submitted)
-                          .then(finish)
-                          .catch((err) => {
-                            setTwoFaCode('');
-                            setError(errorMessage(err, 'Invalid authenticator code. Please try again.'));
-                          })
-                          .finally(() => setLoading(false));
-                      }}
-                      disabled={loading}
-                      hasError={Boolean(error)}
-                    />
-                  </div>
-                  <button type="submit" disabled={loading || twoFaCode.length !== 6} className={primaryBtn}>
-                    {loading ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <>
-                        <span>Verify and sign in</span>
-                        <ArrowRight className="w-4 h-4" />
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStep('email');
-                      setError(null);
-                      setNotice(null);
-                      setTwoFaCode('');
-                    }}
-                    className={linkBtn}
-                  >
-                    Back to email
-                  </button>
                 </form>
               )}
 

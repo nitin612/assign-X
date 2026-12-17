@@ -51,6 +51,7 @@ import { localToday } from '../../lib/dates';
 import { usePrefersReducedMotion } from '../../lib/motion';
 import { descriptionLengthBand, track } from '../../lib/analytics';
 import { authService, errorMessage, formatBytes, formatDate, workService, type AttachmentInput } from '../../services';
+import { BRIEF_CATEGORY_PREFIX } from '../../services/mappers';
 import type { ProjectAttachment } from '../../types';
 
 const RESEND_SECONDS = 60;
@@ -95,6 +96,9 @@ function buildDetailedBrief(
 ): string {
   const cat = getPrdCategory(categorySlug);
   const lines: string[] = [description.trim()];
+  // The backend enum has no Research category yet (DM-001), so the PRD category is written into the brief
+  // and read back by mapProject. It also tells the Coordinator which category the client picked.
+  lines.push('', `${BRIEF_CATEGORY_PREFIX}${cat.label}`);
   if (cat.questions.length > 0) {
     const qaLines: string[] = [];
     for (const q of cat.questions) {
@@ -140,7 +144,7 @@ const fieldCls = (hasError?: boolean) =>
 
 export const CreateWorkFlow: React.FC = () => {
   const { isLoggedIn, completeSignIn, rememberProject } = useApp();
-  const { currentRoute, routeState, navigate } = useNavigation();
+  const { currentRoute, routeState, navigate, clearRouteState } = useNavigation();
   const reducedMotion = usePrefersReducedMotion();
 
   const preselectedSlug = resolvePrdCategorySlug(
@@ -160,7 +164,8 @@ export const CreateWorkFlow: React.FC = () => {
       });
     }
     if (shouldResume && existing) {
-      return existing;
+      // A signed-in client never sees the account steps, so a saved step 5 or 6 resumes at Review.
+      return isLoggedIn && existing.currentStep > 4 ? { ...existing, currentStep: 4 } : existing;
     }
     if (preselectedSlug) {
       return createEmptyDraft({
@@ -186,6 +191,19 @@ export const CreateWorkFlow: React.FC = () => {
   const [failedOtpAttempts, setFailedOtpAttempts] = useState(0);
   const [shakeKey, setShakeKey] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [signupToken, setSignupToken] = useState<string | undefined>(undefined);
+  /**
+   * True once the guest has verified their email in this flow. The account steps stay on screen after
+   * sign-in so a failed submit keeps its error and can be retried (AXN-04).
+   */
+  const [verifiedInFlow, setVerifiedInFlow] = useState(false);
+  const showAccountSteps = !isLoggedIn || verifiedInFlow;
+
+  // The hero prompt is read once at mount; drop it so a later render can never reset the draft (AXN-04).
+  useEffect(() => {
+    if (heroInitialPrompt) clearRouteState();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const submitKeyRef = useRef<string | null>(null);
@@ -227,10 +245,10 @@ export const CreateWorkFlow: React.FC = () => {
   const activeCategory = getPrdCategory(draft.category ?? 'other');
   const visibleStepLabels = useMemo(
     () =>
-      isLoggedIn
-        ? ['Category', 'Questions', 'Timing', 'Review']
-        : ['Category', 'Questions', 'Timing', 'Review', 'Your details', 'Verify email'],
-    [isLoggedIn],
+      showAccountSteps
+        ? ['Category', 'Questions', 'Timing', 'Review', 'Your details', 'Verify email']
+        : ['Category', 'Questions', 'Timing', 'Review'],
+    [showAccountSteps],
   );
 
   const updateDraft = (patch: Partial<AnonymousDraftState>) => {
@@ -422,8 +440,9 @@ export const CreateWorkFlow: React.FC = () => {
         attachments: uploadedInputs.length ? uploadedInputs : undefined,
         timelineType,
         deadlineDate,
+        // Urgency is written into detailedDescription above. CreateWorkRequestDto has no `urgency`
+        // field, and the backend rejects unknown fields (AXN-01). DM-001 / SUB-004 add it.
         deadlineText: timelineLabel(draft.deadlineOption, draft.deadlineDate),
-        urgency: draft.urgency,
       },
       submitKeyRef.current,
     );
@@ -465,14 +484,20 @@ export const CreateWorkFlow: React.FC = () => {
     updateDraft({ currentStep: 5 });
   };
 
+  /** True when the email or phone belongs to a doer or staff account. Throws if the check fails (fail closed). */
   const checkCrossSurface = async (opts: { email?: string; phoneE164?: string }): Promise<boolean> => {
     const res = await authService.checkIdentity(opts);
-    if (res.conflict || (res.exists && res.sameSurface === false)) {
+    if (res.conflict) {
       setCrossSurfaceError(CROSS_SURFACE_MSG);
       track('signup_blocked', { reason: 'cross_surface' });
       return true;
     }
     return false;
+  };
+
+  /** Early check on blur. Errors are ignored here; the submit runs the check again and fails closed. */
+  const checkCrossSurfaceQuietly = (opts: { email?: string; phoneE164?: string }) => {
+    checkCrossSurface(opts).catch(() => undefined);
   };
 
   const handleStep5Submit = async (e: React.FormEvent) => {
@@ -526,15 +551,18 @@ export const CreateWorkFlow: React.FC = () => {
     let needsRegistration = false;
     try {
       const codeResult = await authService.verifyCode(cleanEmail, submittedCode, 'LOGIN');
-      if (codeResult.kind === 'requires_2fa') {
-        setStepError('Two-factor authentication is enabled on this account. Please sign in on the login page first.');
+      if (codeResult.kind === 'wrong_surface') {
+        setCrossSurfaceError(CROSS_SURFACE_MSG);
+        track('signup_blocked', { reason: 'cross_surface' });
         setBusy(false);
         return;
       }
       if (codeResult.kind === 'signed_in') {
+        setVerifiedInFlow(true);
         completeSignIn(codeResult.user);
       } else {
         needsRegistration = true;
+        setSignupToken(codeResult.signupToken);
       }
     } catch (err) {
       const msg = errorMessage(err, 'That code did not match. Please try again.');
@@ -563,23 +591,28 @@ export const CreateWorkFlow: React.FC = () => {
             ? account.acquisitionOther.trim() || 'Other'
             : account.acquisitionSource || undefined;
 
-        const user = await authService.register({
-          email: cleanEmail,
-          fullName: account.fullName.trim(),
-          phoneE164: e164,
-          dateOfBirth: account.dateOfBirth,
-          segment: account.segment || undefined,
-          businessName:
-            account.segment === 'business' || account.segment === 'agency'
-              ? account.businessName.trim() || undefined
-              : undefined,
-          acquisitionSource,
-        });
+        const user = await authService.register(
+          {
+            email: cleanEmail,
+            fullName: account.fullName.trim(),
+            phoneE164: e164,
+            dateOfBirth: account.dateOfBirth,
+            segment: account.segment || undefined,
+            businessName:
+              account.segment === 'business' || account.segment === 'agency'
+                ? account.businessName.trim() || undefined
+                : undefined,
+            acquisitionSource,
+            notOnWhatsapp: account.notOnWhatsApp,
+          },
+          { signupToken },
+        );
         track('account_created', {
           segment: account.segment || undefined,
           acquisition_source: acquisitionSource,
           has_whatsapp: !account.notOnWhatsApp,
         });
+        setVerifiedInFlow(true);
         completeSignIn(user);
       }
 
@@ -593,6 +626,20 @@ export const CreateWorkFlow: React.FC = () => {
       } else {
         setStepError(msg);
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Retry after the guest is already signed in: the code is used up, so only the submit runs again. */
+  const retrySubmitAfterSignIn = async () => {
+    if (busy) return;
+    setBusy(true);
+    setStepError(null);
+    try {
+      await submitProjectToBackend();
+    } catch (err) {
+      setStepError(errorMessage(err, 'Could not submit your task right now. Please try again.'));
     } finally {
       setBusy(false);
     }
@@ -806,7 +853,7 @@ export const CreateWorkFlow: React.FC = () => {
             Step {Math.min(draft.currentStep, visibleStepLabels.length)} of {visibleStepLabels.length}:{' '}
             {visibleStepLabels[Math.min(draft.currentStep, visibleStepLabels.length) - 1]}
           </span>
-          {!isLoggedIn && (
+          {showAccountSteps && !isLoggedIn && (
             <span>No account needed until the final step</span>
           )}
         </div>
@@ -1353,7 +1400,7 @@ export const CreateWorkFlow: React.FC = () => {
       )}
 
       {/* STEP 5: Account Creation (PRD 8.6) */}
-      {draft.currentStep === 5 && !isLoggedIn && (
+      {draft.currentStep === 5 && !verifiedInFlow && !isLoggedIn && (
         <section className="space-y-6 bg-white dark:bg-[#121216] border border-stone-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-5 sm:p-8 shadow-xs">
           <div>
             <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 dark:text-white">
@@ -1376,10 +1423,10 @@ export const CreateWorkFlow: React.FC = () => {
               errors={accountErrors}
               onBlurIdentity={(field) => {
                 if (field === 'email' && account.email.includes('@')) {
-                  void checkCrossSurface({ email: account.email.trim().toLowerCase() });
+                  checkCrossSurfaceQuietly({ email: account.email.trim().toLowerCase() });
                 } else if (field === 'phone') {
                   const e164 = toE164(account.dialCode, account.phoneNumber);
-                  if (e164.length >= 8) void checkCrossSurface({ phoneE164: e164 });
+                  if (e164.length >= 8) checkCrossSurfaceQuietly({ phoneE164: e164 });
                 }
               }}
               idPrefix="sub-acc"
@@ -1413,8 +1460,30 @@ export const CreateWorkFlow: React.FC = () => {
         </section>
       )}
 
+      {/* STEP 6, after sign-in: the email is verified; only the submit is left (AXN-04) */}
+      {draft.currentStep === 6 && verifiedInFlow && (
+        <section className="space-y-5 bg-white dark:bg-[#121216] border border-stone-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-5 sm:p-8 shadow-xs">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 dark:text-white">Your email is verified</h1>
+            <p className="mt-1 text-sm text-slate-600 dark:text-zinc-400">
+              {busy ? 'Sending your task now.' : 'Your answers are kept. Send your task when you are ready.'}
+            </p>
+          </div>
+          <div className="pt-4 border-t border-stone-200 dark:border-zinc-800 flex justify-end">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void retrySubmitAfterSignIn()}
+              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-gradient-to-b from-[#FA795C] to-[#D95236] text-white text-sm font-semibold inline-flex items-center gap-2 hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+            >
+              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <span>Submit task</span>}
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* STEP 6: Email Verification (PRD 8.7) */}
-      {draft.currentStep === 6 && !isLoggedIn && (
+      {draft.currentStep === 6 && !verifiedInFlow && !isLoggedIn && (
         <section className="space-y-6 bg-white dark:bg-[#121216] border border-stone-200 dark:border-zinc-800 rounded-2xl sm:rounded-3xl p-5 sm:p-8 shadow-xs">
           <div>
             <h1 className="text-xl sm:text-2xl font-extrabold text-slate-950 dark:text-white">Verify your email</h1>
@@ -1489,10 +1558,7 @@ export const CreateWorkFlow: React.FC = () => {
     </div>
   );
 
-  if (isLoggedIn) {
-    return content;
-  }
-
+  // One stable tree whether or not the client is signed in, so signing in mid-flow never remounts it (AXN-04).
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF8F5] dark:bg-[#09090D] text-slate-900 dark:text-slate-100">
       <PublicHeader />

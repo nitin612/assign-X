@@ -25,7 +25,6 @@ const RefundPolicyPage = lazy(() => import('./pages/LegalPages').then((m) => ({ 
 
 // Authenticated app pages
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
-const MyWorkPage = lazy(() => import('./pages/MyWorkPage').then((m) => ({ default: m.MyWorkPage })));
 const RequestSubmittedPage = lazy(() => import('./pages/RequestSubmittedPage').then((m) => ({ default: m.RequestSubmittedPage })));
 const ProjectDetailPage = lazy(() => import('./pages/project-detail/ProjectDetailPage').then((m) => ({ default: m.ProjectDetailPage })));
 const CreditsPage = lazy(() => import('./pages/CreditsPage').then((m) => ({ default: m.CreditsPage })));
@@ -44,6 +43,15 @@ const withPageSuspense = (node: React.ReactNode) => (
     {node}
   </Suspense>
 );
+
+/** Replaces the current URL with another in-app path. */
+const RedirectTo: React.FC<{ path: string }> = ({ path }) => {
+  React.useEffect(() => {
+    window.history.replaceState({}, '', path);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, [path]);
+  return null;
+};
 
 const PROTECTED_PATHS = new Set([
   '/dashboard',
@@ -90,17 +98,9 @@ const AppRouter: React.FC = () => {
     case '/404':
       return <NotFoundPage />;
     case '/create':
-    case '/work/new': {
-      const flow = withPageSuspense(<CreateWorkFlow key={currentRoute.query.draft ?? 'new'} />);
-      if (isLoggedIn) {
-        return (
-          <AppLayout>
-            <ErrorBoundary resetKey={currentRoute.path}>{flow}</ErrorBoundary>
-          </AppLayout>
-        );
-      }
-      return <ErrorBoundary resetKey={currentRoute.path}>{flow}</ErrorBoundary>;
-    }
+    case '/work/new':
+      // Same tree signed in or out: signing in mid-flow must not remount the flow (AXN-04).
+      return <ErrorBoundary resetKey={currentRoute.path}>{withPageSuspense(<CreateWorkFlow />)}</ErrorBoundary>;
     default:
       break;
   }
@@ -129,7 +129,8 @@ const AppRouter: React.FC = () => {
         if (currentRoute.params.projectId) {
           return <ProjectDetailPage />;
         }
-        return <MyWorkPage />;
+        // The old "My work" list is retired; the dashboard is the project list (PRD 9.1, AXN-10).
+        return <RedirectTo path="/dashboard" />;
       case '/submitted':
         return <RequestSubmittedPage />;
       case '/credits':

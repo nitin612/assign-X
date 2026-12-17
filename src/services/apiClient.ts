@@ -31,6 +31,10 @@ export class ApiError extends Error {
   /** Every server message, already split, for showing field errors under a form. */
   readonly messages: string[];
   readonly retryAfterSeconds?: number;
+  /** Machine code from the error body, e.g. "REVISIONS_EXHAUSTED" (ticket error contract, FND-012). */
+  readonly code?: string;
+  /** The raw error body, for ticket fields such as `supportUrl` or `projects`. */
+  readonly body?: Record<string, unknown>;
 
   constructor(
     message: string,
@@ -38,6 +42,7 @@ export class ApiError extends Error {
     kind: ApiErrorKind,
     messages: string[] = [],
     retryAfterSeconds?: number,
+    body?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -45,6 +50,8 @@ export class ApiError extends Error {
     this.kind = kind;
     this.messages = messages.length ? messages : [message];
     this.retryAfterSeconds = retryAfterSeconds;
+    this.body = body;
+    this.code = body && typeof body.code === 'string' ? body.code : undefined;
   }
 
   /** The route does not exist on the server yet (a missing feature, not a missing record). */
@@ -97,6 +104,7 @@ export function toApiError(status: number, body: unknown, retryAfterSeconds?: nu
     : [];
   const messages = raw.map(tidy).filter(Boolean);
   const joined = messages.join('. ');
+  const obj = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : undefined;
 
   if (status === 404 && raw.some((m) => /^Cannot (GET|POST|PUT|PATCH|DELETE) /.test(m))) {
     return new ApiError(COPY.notConnected, 404, 'not_connected');
@@ -104,27 +112,27 @@ export function toApiError(status: number, body: unknown, retryAfterSeconds?: nu
   switch (status) {
     case 400:
     case 422:
-      return new ApiError(joined || COPY.generic, status, 'validation', messages);
+      return new ApiError(joined || COPY.generic, status, 'validation', messages, undefined, obj);
     case 401:
-      return new ApiError(joined || COPY.unauthorized, status, 'unauthorized', messages);
+      return new ApiError(joined || COPY.unauthorized, status, 'unauthorized', messages, undefined, obj);
     case 403:
-      return new ApiError(COPY.forbidden, status, 'forbidden');
+      return new ApiError(COPY.forbidden, status, 'forbidden', [], undefined, obj);
     case 404:
       return new ApiError(COPY.notFound, status, 'not_found');
     case 409:
-      return new ApiError(joined || COPY.generic, status, 'conflict', messages);
+      return new ApiError(joined || COPY.generic, status, 'conflict', messages, undefined, obj);
     case 429: {
       const waitCopy =
         typeof retryAfterSeconds === 'number' && retryAfterSeconds > 0
           ? `Too many attempts. Please wait ${retryAfterSeconds} seconds and try again.`
           : COPY.rateLimited;
-      return new ApiError(waitCopy, status, 'rate_limited', messages, retryAfterSeconds);
+      return new ApiError(waitCopy, status, 'rate_limited', messages, retryAfterSeconds, obj);
     }
     case 501:
-      return new ApiError(joined || COPY.unavailable, status, 'unavailable', messages);
+      return new ApiError(joined || COPY.unavailable, status, 'unavailable', messages, undefined, obj);
     default:
-      if (status >= 500) return new ApiError(COPY.server, status, 'server', messages);
-      return new ApiError(joined || COPY.generic, status, 'http', messages);
+      if (status >= 500) return new ApiError(COPY.server, status, 'server', messages, undefined, obj);
+      return new ApiError(joined || COPY.generic, status, 'http', messages, undefined, obj);
   }
 }
 

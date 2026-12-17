@@ -1,24 +1,69 @@
 /* Authentication: passwordless email OTP sign-in, cross-surface identity check, registration, and sign-out. */
 import type { UserProfile } from '../types';
-import { apiClient, tokenStore } from './apiClient';
-import { mapUser } from './mappers';
+import { ApiError, apiClient, tokenStore } from './apiClient';
+import { mapUser, toApiSegment } from './mappers';
+import { LEGAL_VERSIONS } from '../lib/legal';
 import type {
   ApiAuthSuccess,
+  ApiCheckIdentityResponse,
   ApiOtpPurpose,
+  ApiRegisterBody,
+  ApiSignupBody,
   ApiUser,
   ApiVerifyCodeResponse,
-  CheckIdentityResponse,
+  IdentityCheck,
   RegisterPayload,
 } from './types';
 
 export type CodeResult =
   | { kind: 'signed_in'; user: UserProfile }
-  | { kind: 'requires_2fa'; tempToken: string; email: string }
-  | { kind: 'needs_registration'; email: string };
+  | { kind: 'needs_registration'; email: string; signupToken?: string }
+  /** The email belongs to a doer or staff account. Its session is revoked straight away. */
+  | { kind: 'wrong_surface' };
+
+/** Plain copy when the backend cannot create an account yet (AXN-02, AUTH-002 / SUB-004). */
+export const SIGNUP_UNAVAILABLE_COPY =
+  "We can't create new accounts just yet. Your answers are saved on this device. Please try again later, or contact support.";
+
+const IDENTITY_CHECK_FAILED_COPY = "We couldn't check this email right now. Please try again.";
 
 function storeSession(res: ApiAuthSuccess): UserProfile {
   tokenStore.set(res);
   return mapUser(res.user);
+}
+
+/** Revokes a session the client app must not keep (a doer or staff account signed in through AssignX). */
+async function discardSession(tokens: { accessToken?: string; refreshToken?: string }): Promise<void> {
+  const headers: Record<string, string> = {};
+  if (tokens.accessToken) headers.Authorization = `Bearer ${tokens.accessToken}`;
+  try {
+    await apiClient.post('/auth/logout', tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}, {
+      auth: false,
+      headers,
+    });
+  } catch {
+    /* nothing was stored, so there is nothing more to clear */
+  }
+}
+
+/** Reads a check-identity answer. Both today's shape and the AUTH-002 shape are understood. Anything else fails closed. */
+export function readIdentityCheck(res: ApiCheckIdentityResponse | null | undefined): IdentityCheck {
+  if (!res || typeof res.available !== 'boolean') {
+    throw new ApiError(IDENTITY_CHECK_FAILED_COPY, 0, 'server');
+  }
+  if (res.available) return { conflict: false, existingClient: false };
+  if (res.reason === 'cross_surface') return { conflict: true, existingClient: false };
+  if (res.reason === 'same_surface') return { conflict: false, existingClient: true };
+  if (typeof res.registeredRole === 'string' && res.registeredRole.trim()) {
+    const isClient = res.registeredRole.trim().toUpperCase() === 'CLIENT';
+    return { conflict: !isClient, existingClient: isClient };
+  }
+  // `available: false` with no role and no reason: we cannot tell which surface it is on.
+  throw new ApiError(IDENTITY_CHECK_FAILED_COPY, 0, 'server');
+}
+
+function isPasswordRequiredError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 400 && err.messages.some((m) => /password/i.test(m));
 }
 
 export const authService = {
@@ -27,60 +72,90 @@ export const authService = {
     await apiClient.post('/auth/request-code', { email, purpose }, { auth: false });
   },
 
-  /** Checks the emailed code. Signs in if the account exists, handles 2FA challenge, or proceeds to registration. */
+  /**
+   * Checks the emailed code. Signs in a CLIENT account, refuses any other role, or asks for registration.
+   * Today verify-code signs in any existing user, whatever the surface (AUTH-002 item 1), so the role is checked here.
+   */
   async verifyCode(email: string, code: string, purpose: ApiOtpPurpose = 'LOGIN'): Promise<CodeResult> {
     const res = await apiClient.post<ApiVerifyCodeResponse>('/auth/verify-code', { email, code, purpose }, { auth: false });
-    if (!res.userExists) return { kind: 'needs_registration', email: res.email ?? email };
-    if ('requires2FA' in res && res.requires2FA) {
-      return { kind: 'requires_2fa', tempToken: res.tempToken ?? '', email: res.email ?? email };
+    if (!res.userExists) {
+      return { kind: 'needs_registration', email: res.email ?? email, signupToken: res.signupToken };
     }
-    if (!('user' in res) || !res.user) {
-      return { kind: 'requires_2fa', tempToken: '', email };
+    if (!res.user || typeof res.user.role !== 'string') {
+      throw new ApiError("We couldn't sign you in. Please try again.", 0, 'server');
+    }
+    if (res.user.role.toUpperCase() !== 'CLIENT') {
+      await discardSession({ accessToken: res.accessToken, refreshToken: res.refreshToken });
+      return { kind: 'wrong_surface' };
     }
     return { kind: 'signed_in', user: storeSession(res as ApiAuthSuccess) };
   },
 
-  /** Validates a 2FA challenge returned from verifyCode. */
-  async validate2fa(tempToken: string, code: string): Promise<UserProfile> {
-    const res = await apiClient.post<ApiAuthSuccess>('/auth/2fa/validate', { tempToken, code }, { auth: false });
-    return storeSession(res);
+  /**
+   * Is this email or E.164 phone registered on another surface (doer or staff)?
+   * Throws when the check fails or the answer is unreadable, so callers fail closed.
+   */
+  async checkIdentity(input: { email?: string; phoneE164?: string }): Promise<IdentityCheck> {
+    const res = await apiClient.post<ApiCheckIdentityResponse>('/auth/check-identity', input, { auth: false });
+    return readIdentityCheck(res);
   },
 
   /**
-   * Checks whether an email or E.164 phone number is registered on another surface (doer or staff).
-   * Adapts backend `{ exists, role }` as well as `{ conflict, sameSurface }` and fails closed on error.
+   * Creates a client account.
+   * - With an AUTH-002 signup token: `POST /auth/signup` with the ticket body.
+   * - Without one (backend today): `POST /auth/register` with the RegisterDto fields the app has.
+   *   RegisterDto still requires `password` (AXN-02), so this returns a 400 until AUTH-002 / SUB-004 land.
+   *   That 400 is shown as plain "not available yet" copy, never a fake success.
    */
-  async checkIdentity(input: { email?: string; phoneE164?: string }): Promise<CheckIdentityResponse> {
-    const res = await apiClient.post<CheckIdentityResponse>('/auth/check-identity', input, { auth: false });
-    const roleUpper = typeof res.role === 'string' ? res.role.toUpperCase() : null;
-    const isOtherRole = Boolean(res.exists && roleUpper && roleUpper !== 'CLIENT');
-    const conflict = Boolean(res.conflict || res.sameSurface === false || isOtherRole);
-    return {
-      ...res,
-      conflict,
-      sameSurface: res.sameSurface ?? (res.exists ? !isOtherRole : true),
-    };
-  },
+  async register(payload: RegisterPayload, opts: { signupToken?: string } = {}): Promise<UserProfile> {
+    if (opts.signupToken) {
+      const body: ApiSignupBody = {
+        fullName: payload.fullName,
+        phoneE164: payload.phoneE164,
+        ...(payload.notOnWhatsapp ? {} : { whatsappE164: payload.phoneE164 }),
+        dateOfBirth: payload.dateOfBirth,
+        ...(payload.timezone ? { timezone: payload.timezone } : {}),
+        termsVersion: LEGAL_VERSIONS.terms,
+        privacyVersion: LEGAL_VERSIONS.privacy,
+      };
+      const res = await apiClient.post<{ user: ApiUser }>('/auth/signup', body, {
+        auth: false,
+        headers: { Authorization: `Signup ${opts.signupToken}` },
+      });
+      return mapUser(res.user);
+    }
 
-  /**
-   * Creates a client account. Sends only fields declared by the backend DTO
-   * (ValidationPipe forbidNonWhitelisted rejects segment/businessName/acquisitionSource).
-   */
-  async register(payload: RegisterPayload): Promise<UserProfile> {
-    const body = {
+    const body: ApiRegisterBody = {
       email: payload.email,
       fullName: payload.fullName,
       phoneE164: payload.phoneE164,
       dateOfBirth: payload.dateOfBirth,
     };
-    const res = await apiClient.post<ApiAuthSuccess>('/auth/register', body, { auth: false });
-    return storeSession(res);
+    const segment = toApiSegment(payload.segment);
+    if (segment) body.segment = segment;
+    if (payload.businessName) body.businessName = payload.businessName;
+    if (payload.acquisitionSource) body.acquisitionSource = payload.acquisitionSource;
+
+    try {
+      const res = await apiClient.post<ApiAuthSuccess>('/auth/register', body, { auth: false });
+      return storeSession(res);
+    } catch (err) {
+      if (isPasswordRequiredError(err)) {
+        throw new ApiError(SIGNUP_UNAVAILABLE_COPY, 400, 'unavailable', [SIGNUP_UNAVAILABLE_COPY]);
+      }
+      throw err;
+    }
   },
 
   /** The signed-in user, or null when there is no valid session. */
   async me(): Promise<UserProfile | null> {
     try {
       const user = await apiClient.get<ApiUser>('/auth/me');
+      // A doer or staff session must never open the client app (PRD 3.1).
+      if (typeof user?.role !== 'string' || user.role.toUpperCase() !== 'CLIENT') {
+        tokenStore.clear();
+        return null;
+      }
       return mapUser(user);
     } catch {
       return null;
@@ -101,12 +176,10 @@ export const authService = {
     }
   },
 
+  /** AUTH-004. Clears local tokens only when the server confirms every session is revoked. */
   async logoutAll(): Promise<void> {
-    try {
-      await apiClient.post('/auth/logout-all');
-    } finally {
-      tokenStore.clear();
-    }
+    await apiClient.post('/auth/logout-all');
+    tokenStore.clear();
   },
 
   hasSession(): boolean {

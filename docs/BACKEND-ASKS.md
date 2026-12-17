@@ -1,121 +1,43 @@
-# Backend Asks (`assignX-backend`)
+# Backend asks (assignX-backend)
 
-Generated from the AssignX PRD compliance update in `nitin612/assign-X`.
-Never edit `assignX-backend` from this repo; this document specifies the exact contract differences and blocked endpoints needed from the backend team.
+Checked against `assignX-backend` 546768d and `documentation/backend-audit/backend-tickets.md`.
+The app codes against the **ticket shapes**. This file only lists what the app still needs, plus proposed
+changes where a ticket cannot support the PRD. Never edit the backend from this repo.
 
----
+Until a route exists, the app gets Nest's 404 "Cannot GET ..." and shows "not available yet" copy.
+Where today's backend has an older route, the app falls back to it (noted below).
 
-## 1. Vocabulary & Schema Differences
+## Blocking now
 
-### 1.1 Categories (`DM-001`, `SUB-001`)
-The client app uses the 8 PRD category slugs (`src/config/prdCategories.ts`) and currently translates to/from the backend's 9 `WorkCategory` enums at the API layer (`toApiCategory` / `fromApiCategory`):
+| Ticket | What the app needs | Where the app uses it |
+|---|---|---|
+| AUTH-002 | Passwordless sign-up. Today `RegisterDto` requires `password` (min 8), so new accounts cannot be created. The app shows "We can't create new accounts just yet" and keeps the draft. When verify-code returns `signupToken`, the app calls `POST /auth/signup` with `Authorization: Signup <token>`. | `src/services/authService.ts` (`register`) |
+| AUTH-002 | verify-code signs in any role. The app refuses non-CLIENT users and revokes the session, but the server should not issue it. | `authService.verifyCode` |
+| SUB-004 / DM-001 | `urgency` (STANDARD / EXPRESS / URGENT). `CreateWorkRequestDto` has no `urgency`, so the app no longer sends it; it is written into `detailedDescription` only. | `CreateWorkFlow.tsx` |
+| DM-001 / SUB-001 | Research category. Today it is stored as `OTHER`. The app writes `Category: Research & Business` into the brief and reads it back. | `mappers.ts` (`categoryFromBrief`) |
+| PRJ-002 | `GET /projects` (list + attention counts). Fallback: projects opened on this device. | `workService.listProjects`, `DashboardPage.tsx` |
+| PRJ-003 | `GET /projects/:idOrCode`. Fallback: `GET /work/requests/:id`. | `workService.getProject` |
+| PRJ-004..010 | cancel, approve, revision / change-requests / revision-attachments, flag, rate, files, viewer. | `workService.ts`, `ProjectDetailPage.tsx`, modals |
+| PAY-001 / PAY-003 / PAY-004 | payment-intent, invoice JSON, client-confirmation and payment-status poll. | `PayQuoteModal.tsx`, `lib/paymentConfirmation.ts` |
+| CR-001 | `GET /credits` (all amounts INR paise). | `CreditsPage.tsx`, `userService.getCredits` |
+| SUP-002 | `POST /public/contact`. Signed-in users use today's `POST /tickets`, which has no attachment and no readable reference (SUP-001). | `ContactPage.tsx`, `ticketService.ts` |
+| ACC-001 | `PATCH /users/me`. Segment and business name are read-only until it exists; `PUT /users/me/company` saves `companyName`, which is not the client's business name. | `ProfileSettingsPage.tsx` |
+| ACC-002 | `POST /users/me/delete {confirmation:"DELETE"}`, 422 `ACTIVE_PROJECTS` checked server-side over all projects. | `userService.deleteAccount` |
+| AUTH-004 | `POST /auth/logout-all`, `GET /users/me/login-history?limit=20`, sessions with `ip`, `lastUsedAt`. | `ProfileSettingsPage.tsx` |
+| FND-008 | Sessions return made-up `device: 'Chrome on Windows 11'` and `location: 'Mumbai, India'` when empty; `/users/me` returns invented `clientTier` / `accountManager`. The app ignores them. Please remove. | `mappers.ts` (`mapSession`) |
+| FND-012 | Error bodies need `code` (e.g. `REVISIONS_EXHAUSTED`, `FLAGS_EXHAUSTED`, `ALREADY_PAID`, `ACTIVE_PROJECTS`). The app reads `code` already. | `apiClient.ts` |
+| NT-001 | Notifications still link to `/work`, `/messages`, `/payments`. The app maps them; `deepLink /projects/:id` is also read. | `lib/notificationTarget.ts` |
 
-| PRD Slug | PRD Label | Expert Label | Current Backend Enum Translation |
-|---|---|---|---|
-| `writing` | Writing & Content | Writing Expert | `CONTENT_WRITING` |
-| `design` | Design | Design Expert | `UI_UX_DESIGN` / `GRAPHIC_DESIGN` |
-| `creative` | Creative & Media | Media Expert | `VIDEO_EDITING` |
-| `it` | IT & Software | Development Expert | `WEBSITE_DEVELOPMENT` / `MOBILE_APP_DEVELOPMENT` |
-| `ai` | AI Agents & Automations | Automation Expert | `AI_AUTOMATION` |
-| `marketing` | Marketing | Marketing Expert | `DIGITAL_MARKETING` |
-| `research` | Research & Business | Research Expert | `OTHER` *(no `research` category on backend yet)* |
-| `other` | Something Else | Expert | `OTHER` |
+## Proposed changes to tickets
 
-**Ask:** Add `research` and migrate to the 8 PRD category slugs returned by `GET /config/categories` along with per-category question set definitions.
+- **Proposed change to ticket PRJ-003:** add `ref` to each `experts[]` item (`{ label, ref }`). PRJ-008 rating needs `ref`, and today it only comes from the PRJ-005 approve response, so a client who rates later cannot rate experts.
+- **Proposed change to ticket AUTH-002:** the `POST /auth/signup` body has no `segment`, `businessName` or `acquisitionSource`, which PRD 8.6 collects at sign-up. Add them (the app has them ready), or accept them on ACC-001 right after sign-up.
+- **Proposed change to ticket AUTH-004:** confirm the login-history JSON as `[{ id, at, ip, userAgent, method, success }]` (the ticket gives only the table columns). The app reads that shape.
+- **Proposed change to ticket NT-006:** notification preferences move to `{ email, whatsapp, push }`; today's PUT takes `notifyEmail`, `notifyPush`, `whatsappOptIn`. The app sends today's fields until NT-006 lands.
 
-### 1.2 Project Statuses (`DM-001`, PRD 17.4)
-The client app uses the 7 PRD statuses (`awaiting_quote`, `awaiting_payment`, `in_progress`, `in_review`, `delivered`, `completed`, `cancelled`) and folds backend statuses as:
-- `UNDER_REVIEW` -> `awaiting_quote`
-- `REVISION_REQUESTED` -> `in_progress`
-- `DRAFT` -> local/anonymous pre-submission draft
+## Removed from this file
 
-**Ask:** Standardise project responses on the 7 PRD statuses, add `deliveryDurationHours`, `deadlineUtc` (full UTC ISO timestamp), `progressPercent`, `progressLabel`, `progressUpdatedAt`, `flagCount`, `revisionCount`, `unreadCount`, and sequential `AX-000123` codes.
-
----
-
-## 2. Authentication & Security Asks
-
-1. **Remove `role` from `POST /auth/register` (`AUTH-002`):**
-   - The client never sends `role` in `POST /auth/register`. Infer `CLIENT` server-side for the AssignX surface and reject/ignore client-supplied roles.
-2. **Passwordless Email OTP (`AUTH-002`, `AUTH-005`):**
-   - Remove `password` requirement from `POST /auth/register`.
-   - Client request shape sent by `authService.register`:
-     ```json
-     {
-       "email": "client@example.com",
-       "fullName": "Alex Rivera",
-       "phoneE164": "+919876543210",
-       "dateOfBirth": "1995-04-12",
-       "segment": "business",
-       "businessName": "Acme Studio",
-       "acquisitionSource": "LinkedIn"
-     }
-     ```
-   - Response: `{ "user": ApiUser, "accessToken": "...", "refreshToken": "..." }` (or cookie session once `AUTH-003` lands).
-   - Remove 2FA challenge requirement for AssignX passwordless OTP login.
-3. **HTTP-only Cookie Sessions (`AUTH-003`, NFR-011):**
-   - Client keeps access/refresh tokens strictly in memory (removed `sessionStorage`) and sends `credentials: 'include'` on all `fetch` and Socket.IO requests.
-   - **Ask:** Set `HttpOnly; Secure; SameSite=Lax` cookies on `/auth/verify-code`, `/auth/register`, and `/auth/refresh`, and read them in REST guards + Socket.IO `/chat` handshake.
-4. **OTP Lockout (`AUTH-001`):**
-   - Lock verification after 5 wrong code attempts until a new code is requested.
-5. **Cross-Surface Identity Check (`POST /auth/check-identity`):**
-   - Client calls `POST /auth/check-identity` with `{ "email"?: string, "phoneE164"?: string }`.
-   - **Ask:** Return `{ "exists": boolean, "conflict": boolean, "sameSurface": boolean }` without exposing internal role names (`DOER`, `SUPERVISOR`, `ADMIN`).
-6. **Log Out Everywhere & Login History (`AUTH-004`):**
-   - `POST /auth/logout-all` -> `{ "ok": true }`
-   - `GET /users/me/login-history` -> `[{ "id": string, "device"?: string, "location"?: string, "ipAddress"?: string, "createdAt": string }]`
-7. **Account Deletion (`ACC-002`):**
-   - `DELETE /users/me` -> `{ "deleted": true }`; reject with `409`/`422` if any project is in `awaiting_quote`, `awaiting_payment`, `in_progress`, `in_review`, or `delivered`.
-
----
-
-## 3. Submission & Anonymous Drafts (`SUB-001`..`SUB-004`, `FND-004`)
-
-| Endpoint | Purpose | Request Shape | Response Shape |
-|---|---|---|---|
-| `GET /config/categories` | Category list + question sets (`SUB-001`) | Public | `[{ slug, label, expertLabel, descriptor, questions: [...] }]` |
-| `POST /drafts` | Create anonymous draft (`SUB-002`) | `{ category?, description?, categoryAnswers?, urgency?, deadlineUtc? }` | `{ id, anonToken, ... }` *(sets `HttpOnly` anon draft cookie)* |
-| `PATCH /drafts/:id` | Update anonymous draft (`SUB-002`) | `{ category?, description?, categoryAnswers?, additionalNotes?, urgency?, deadlineUtc?, currentStep? }` | `{ id, ... }` |
-| `POST /drafts/:id/attachments` | Upload draft file (`SUB-003`, `FND-004`) | `multipart/form-data` (`file`), max 8 files, 25 MB each, 100 MB total, allowlist + virus scan | `{ id, fileName, fileType, fileSize }` |
-| `POST /drafts/:id/submit` | Bind draft & create project (`SUB-004`) | Header `Idempotency-Key`, body `{ termsAcceptedVersion, termsAcceptedAt }` | `{ project: ApiProject }` |
-
-**Ask on file uploads (`FND-004`):** Store files privately, validate magic bytes against allowlist, virus-scan, and serve only via signed URLs expiring within 15 minutes.
-
----
-
-## 4. Client Project Lifecycle, Payments & Deliverables
-
-| Endpoint | Ticket | Request | Response |
-|---|---|---|---|
-| `GET /projects` | `PRJ-002` | Query: `status`, `search`, `page`, `limit` | `{ projects: ApiProject[], total: number, page: number, limit: number }` |
-| `GET /projects/:id` | `PRJ-003`, `FND-002`, `FND-003` | — | `ApiProject` (**404** if not owned, never 403; omit `expectedDoerCostInr`, `marginInr`, `supervisorId`, `qqdId`, `doerId`, `workingLink`, staff emails/phones) |
-| `POST /projects/:id/cancel` | `PRJ-004` | — | `ApiProject` (`422` if already paid) |
-| `POST /projects/:id/payment-intent` | `PAY-001`, `PAY-002` | Header `Idempotency-Key`, body `{ applyCredits?: boolean, gstin?: string }` | `{ orderId, amountMinor, currency, keyId, creditsAppliedInr? }` (`409` if already paid) |
-| `GET /projects/:id/invoice` | `PAY-003` | — | Binary `application/pdf` GST/Export invoice |
-| `POST /projects/:id/approve` | `PRJ-005` | — | `ApiProject` (status `completed`, unlocks deliverables) |
-| `POST /projects/:id/revision` | `PRJ-006`, `PRJ-009` | `{ body: string (min 20), attachmentIds?: string[] }` | `ApiProject` (3 free revisions; beyond 3 creates paid re-quote flow) |
-| `POST /projects/:id/flag` | `PRJ-007` | `{ reason: string, detail: string (min 20) }` | `{ flagCount: number }` (`422` beyond 3 flags) |
-| `POST /projects/:id/rate` | `PRJ-008` | `{ coordinatorStars?: number, expertRatings?: [{ expertLabel, stars }] }` | `{ ok: true }` |
-| `GET /projects/:id/viewer` | `PRJ-010` | — | `{ html: string }` (sanitised content only for `writing`/`research`, stripped of author/revision/workspace URL) |
-| `GET /projects/:id/files/:fileId` | `PRJ-009` | — | `{ signedUrl: string, expiresAt: string }` (deliverables gated on approval) |
-| Socket `project:updated` | `PRJ-011` | Room `project:${id}` | Partial/full client-safe `ApiProject` |
-
-**Ask on `PAY-005`:** Remove `/users/me/payment-methods` endpoints; Razorpay Checkout handles payment instruments and no saved cards exist in AssignX.
-
----
-
-## 5. Support & Credits
-
-| Endpoint | Ticket | Request | Response |
-|---|---|---|---|
-| `POST /contact` | `SUP-002` | Public `{ name, email, subject, message, projectId?, attachmentIds? }` | `{ reference: "SUP-000123" }` |
-| `GET /credits` | `CR-001`, `CR-002` | Authenticated | `{ balanceInr: number, referralCode: string, referralUrl: string, history: [...] }` |
-
----
-
-## 6. Additional PRD v1 Contract Asks
-
-| Endpoint | Purpose | Request Shape | Response Shape |
-|---|---|---|---|
-| `POST /work/requests` | Persist urgency tier directly | `{ ..., urgency?: "standard" \| "express" \| "urgent" }` | `ApiProject` with `urgency` |
-| `POST /auth/2fa/step-up` | Server-checked authenticator step-up for sensitive actions | `{ code: string }` | `{ verified: true }` (`401`/`403` on mismatch) |
+- "check-identity should return `{exists, conflict, sameSurface}`": dropped. The app reads today's `{available, registeredRole}` and the AUTH-002 `{available, reason}`.
+- "Remove `role` from register": the app never sends it.
+- App-invented shapes for projects, payments, credits and contact: replaced by the ticket shapes above.
+- 2FA step-up: the client app has no 2FA (PRD 3.1). Whether AUTH-005 keeps 2FA for clients is a product decision.

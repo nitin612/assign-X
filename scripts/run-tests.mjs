@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 let passed = 0;
@@ -52,19 +52,21 @@ test('apiClient keeps access token in memory only, refresh token in sessionStora
   assert.equal(forb, notf);
 });
 
-test('authService.register omits undeclared DTO fields and handles requires2FA & cross-surface check fail-closed', () => {
+test('authService sends RegisterDto fields, has no 2FA branch, and fails closed on identity checks', () => {
   const s = read('src/services/authService.ts');
   const regFn = s.slice(s.indexOf('async register('), s.indexOf('async me('));
-  assert(!regFn.includes('segment'));
-  assert(!regFn.includes('businessName'));
-  assert(!regFn.includes('acquisitionSource'));
-  assert(s.includes("kind: 'requires_2fa'"));
+  assert(regFn.includes('toApiSegment'));
+  assert(regFn.includes('acquisitionSource'));
+  assert(!regFn.includes('role'));
+  assert(!s.includes('requires_2fa'));
   const chkFn = s.slice(s.indexOf('async checkIdentity('), s.indexOf('async register('));
   assert(!chkFn.includes('catch'));
-  assert(chkFn.includes("roleUpper !== 'CLIENT'"));
-  // logout reads tokens before clearing
+  assert(s.includes("res.reason === 'cross_surface'"));
+  // logout reads tokens before clearing; logout-all clears only after success
   const outFn = s.slice(s.indexOf('async logout('), s.indexOf('async logoutAll('));
   assert(outFn.indexOf('tokenStore.refresh') < outFn.indexOf('tokenStore.clear()'));
+  const allFn = s.slice(s.indexOf('async logoutAll('), s.indexOf('hasSession('));
+  assert(!allFn.includes('finally'));
 });
 
 test('CreateWorkFlow separates OTP verifyCode errors from registration and task submission errors', () => {
@@ -74,9 +76,9 @@ test('CreateWorkFlow separates OTP verifyCode errors from registration and task 
   assert(!s.includes('toISOString().slice(0, 10)'));
 });
 
-test('ProjectDetailPage passes creditBalanceInr to PayQuoteModal and sanitizes viewerHtml', () => {
+test('ProjectDetailPage passes credits in paise to PayQuoteModal and sanitizes viewerHtml', () => {
   const s = read('src/pages/project-detail/ProjectDetailPage.tsx');
-  assert(s.includes('creditBalanceInr={creditBalanceInr}'));
+  assert(s.includes('creditBalanceInrMinor={creditBalanceInrMinor}'));
   assert(s.includes('sanitizeViewerHtml(viewerHtml)'));
 });
 
@@ -84,8 +86,9 @@ test('Hero video includes poster and preload=metadata, and dead files are remove
   const hero = read('src/components/landing/FiverrHeroSection.tsx');
   assert(hero.includes('poster='));
   assert(hero.includes('preload="metadata"'));
-  const cards = read('src/components/ui/cards.tsx');
-  assert(!cards.includes('Web Expert') && !cards.includes('Backend Expert'));
+  assert(!existsSync(join(process.cwd(), 'src/components/ui/cards.tsx')));
+  assert(!existsSync(join(process.cwd(), 'src/api/adapters.ts')));
+  assert(!existsSync(join(process.cwd(), 'src/lib/razorpay.ts')));
 });
 
 test('PRD categories and statuses cover all 8 categories and 7+DRAFT status mappings', () => {
