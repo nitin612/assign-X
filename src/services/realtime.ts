@@ -12,7 +12,37 @@ export interface ChatEvents {
   onConnectionChange?: (connected: boolean) => void;
 }
 
+/** `project:updated`: status or read-only changed; refetch the project and the chat meta. */
+export interface ProjectUpdatedEvent {
+  projectId: string;
+  projectCode: string;
+  status: string;
+  readOnly: boolean;
+}
+
+/** `chat:read`: this user read a thread on another device. */
+export interface ChatReadEvent {
+  projectId: string;
+  channel: 'client' | 'internal';
+  unreadCount: number;
+}
+
+/** `notification:new`: a notification was created or its count changed. */
+export interface NotificationEvent {
+  id: string;
+  category: string;
+  projectId?: string;
+}
+
 let socket: Socket | null = null;
+/** App-wide listeners: these keep the socket open even when no chat is on screen. */
+const appListeners = {
+  projectUpdated: new Set<(e: ProjectUpdatedEvent) => void>(),
+  notification: new Set<(e: NotificationEvent) => void>(),
+  chatRead: new Set<(e: ChatReadEvent) => void>(),
+};
+const hasAppListeners = () =>
+  appListeners.projectUpdated.size + appListeners.notification.size + appListeners.chatRead.size > 0;
 let refreshingAuth = false;
 const joined = new Map<string, number>(); // projectId -> subscriber count
 const listeners = new Set<{ projectId: string; events: ChatEvents }>();
@@ -52,7 +82,7 @@ function getSocket(): Socket | null {
       demoSocketLoading = true;
       void import('../demo/socket').then(({ createDemoSocket }) => {
         demoSocketLoading = false;
-        if (!socket && listeners.size) wireSocket(createDemoSocket() as unknown as Socket);
+        if (!socket && (listeners.size || hasAppListeners())) wireSocket(createDemoSocket() as unknown as Socket);
       });
     }
     return null;
@@ -106,7 +136,31 @@ function wireSocket(created: Socket): Socket {
     });
   });
 
+  socket.on('project:updated', (e: ProjectUpdatedEvent) => appListeners.projectUpdated.forEach((cb) => cb(e)));
+  socket.on('notification:new', (e: NotificationEvent) => appListeners.notification.forEach((cb) => cb(e)));
+  socket.on('chat:read', (e: ChatReadEvent) => appListeners.chatRead.forEach((cb) => cb(e)));
+
   return socket;
+}
+
+function listen<T>(set: Set<(e: T) => void>, cb: (e: T) => void): () => void {
+  set.add(cb);
+  getSocket();
+  return () => {
+    set.delete(cb);
+  };
+}
+
+/** A project's status or read-only state changed (any project this user takes part in). */
+export const onProjectUpdated = (cb: (e: ProjectUpdatedEvent) => void) => listen(appListeners.projectUpdated, cb);
+/** A notification arrived for this user. */
+export const onNotification = (cb: (e: NotificationEvent) => void) => listen(appListeners.notification, cb);
+/** This user read a thread on another device. */
+export const onChatRead = (cb: (e: ChatReadEvent) => void) => listen(appListeners.chatRead, cb);
+
+/** Test seam: wire a stand-in socket as if it had just been created. */
+export function __attachSocketForTests(fake: Socket): void {
+  wireSocket(fake);
 }
 
 /**
@@ -141,4 +195,5 @@ export function disconnectRealtime(): void {
   socket = null;
   joined.clear();
   listeners.clear();
+  // App-wide listeners stay registered: their owners unsubscribe, and the next sign-in reconnects.
 }

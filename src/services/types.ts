@@ -708,8 +708,17 @@ export interface ApiChatMeta {
   status: ApiProjectStatus;
   readOnly: boolean;
   participants: { role: ApiSenderRole; label: string | null; isYou: boolean }[];
-  channels: { client: { canRead: boolean; canSend: boolean } };
+  channels: { client: { canRead: boolean; canSend: boolean; blockedReason?: ApiChatBlockedReason | null } };
 }
+
+/** Why the composer is off (backend CH-007). A client only ever gets `read_only`. */
+export type ApiChatBlockedReason =
+  | 'read_only'
+  | 'read_only_role'
+  | 'not_coordinator_yet'
+  | 'coordinator_handed_over'
+  | 'not_started'
+  | 'no_open_ticket';
 
 export interface ApiMessagePage {
   channel: 'client';

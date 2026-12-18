@@ -2,7 +2,7 @@
 import type { ChatAttachment, ChatMessage } from '../types';
 import { apiClient } from './apiClient';
 import { mapChatMessage } from './mappers';
-import type { ApiChatAttachment, ApiChatMessage, ApiChatMeta, ApiMessagePage } from './types';
+import type { ApiChatAttachment, ApiChatBlockedReason, ApiChatMessage, ApiChatMeta, ApiMessagePage } from './types';
 
 import { ATTACHMENT_LIMITS } from '../lib/attachments';
 
@@ -20,6 +20,8 @@ export interface ChatMeta {
   title: string;
   canSend: boolean;
   readOnly: boolean;
+  /** Why sending is off; null when the client can send */
+  blockedReason: ApiChatBlockedReason | null;
 }
 
 export interface MessagePage {
@@ -46,6 +48,7 @@ export const chatService = {
       title: res.title,
       readOnly: res.readOnly,
       canSend: Boolean(res.channels?.client?.canSend) && !res.readOnly,
+      blockedReason: res.channels?.client?.blockedReason ?? (res.readOnly ? 'read_only' : null),
     };
   },
 

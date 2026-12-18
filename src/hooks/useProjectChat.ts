@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../types';
-import { CHAT_LIMITS, chatService, errorMessage, newClientMessageId, subscribeToProjectChat, type ChatMeta, type MessagePage } from '../services';
+import { CHAT_LIMITS, chatService, errorMessage, newClientMessageId, onProjectUpdated, subscribeToProjectChat, type ChatMeta, type MessagePage } from '../services';
 import { validateNewAttachments } from '../lib/attachments';
 import { ChatOutbox, flushOnReconnect, type OutboxItem } from '../lib/chatOutbox';
 
@@ -162,10 +162,23 @@ export function useProjectChat(projectId: string | null) {
         }
       },
     });
+    // Completed or cancelled elsewhere: refetch the meta so the composer closes (or reopens) live.
+    const stopProjectUpdates = onProjectUpdated((e) => {
+      if (e.projectId !== projectId) return;
+      chatService.getMeta(projectId).then(
+        (m) => {
+          if (!alive.current) return;
+          setMeta(m);
+          setCanSend(m.canSend);
+        },
+        () => undefined,
+      );
+    });
     const stopOnline = flushOnReconnect(box);
     return () => {
       alive.current = false;
       stopOnline();
+      stopProjectUpdates();
       unsubscribe();
       if (outbox.current === box) outbox.current = null;
     };

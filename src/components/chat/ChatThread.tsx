@@ -392,7 +392,9 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
       {/* Composer */}
       {chat.state === 'ready' && !chat.canSend ? (
         <div className={`${s.composer} px-4 py-3 text-xs text-slate-500 dark:text-zinc-400 shrink-0`}>
-          {chat.meta?.readOnly ? 'This conversation is closed. You can still read it.' : 'You cannot send messages here.'}
+          {chat.meta?.readOnly || chat.meta?.blockedReason === 'read_only'
+            ? 'This conversation is closed. You can still read it.'
+            : 'You cannot send messages here.'}
         </div>
       ) : (
         <div className="shrink-0">
