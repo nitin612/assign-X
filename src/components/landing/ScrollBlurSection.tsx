@@ -1,5 +1,4 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { usePrefersReducedMotion } from '../../lib/motion';
 
 interface ScrollBlurSectionProps {
   children: React.ReactNode;
@@ -21,7 +20,6 @@ export const ScrollBlurSection: React.FC<ScrollBlurSectionProps> = ({
   delayRatio = 0.65
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const reducedMotion = usePrefersReducedMotion();
   const [style, setStyle] = useState<{
     scale: number;
     blur: number;
@@ -35,7 +33,6 @@ export const ScrollBlurSection: React.FC<ScrollBlurSectionProps> = ({
   });
 
   useEffect(() => {
-    if (reducedMotion) return;
     let ticking = false;
 
     const updateEffect = () => {
@@ -119,11 +116,7 @@ export const ScrollBlurSection: React.FC<ScrollBlurSectionProps> = ({
       window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('resize', handleScroll);
     };
-  }, [maxScale, maxBlur, minOpacity, delayRatio, reducedMotion]);
-
-  const effectiveStyle = reducedMotion
-    ? { scale: 1, blur: 0, opacity: 1, translateY: 0 }
-    : style;
+  }, [maxScale, maxBlur, minOpacity, delayRatio]);
 
   return (
     <div
@@ -134,9 +127,9 @@ export const ScrollBlurSection: React.FC<ScrollBlurSectionProps> = ({
       <div
         className="w-full h-full transition-transform ease-out duration-100"
         style={{
-          transform: `scale(${effectiveStyle.scale}) translateY(${effectiveStyle.translateY}px) translateZ(0)`,
-          filter: effectiveStyle.blur > 0.05 ? `blur(${effectiveStyle.blur.toFixed(1)}px)` : 'none',
-          opacity: effectiveStyle.opacity,
+          transform: `scale(${style.scale}) translateY(${style.translateY}px) translateZ(0)`,
+          filter: style.blur > 0.05 ? `blur(${style.blur.toFixed(1)}px)` : 'none',
+          opacity: style.opacity,
           transformOrigin: 'center 40%',
           willChange: 'transform, filter, opacity'
         }}
