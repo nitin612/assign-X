@@ -720,6 +720,18 @@ export type ApiChatBlockedReason =
   | 'not_started'
   | 'no_open_ticket';
 
+/** GET /chat/inbox (backend CH-004) */
+export interface ApiChatInbox {
+  items: {
+    projectId: string;
+    projectCode: string;
+    channel: 'client' | 'internal';
+    unreadCount: number;
+    updatedAt: string;
+  }[];
+  totalUnread: number;
+}
+
 export interface ApiMessagePage {
   channel: 'client';
   messages: ApiChatMessage[];

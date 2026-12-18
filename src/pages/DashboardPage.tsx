@@ -10,6 +10,7 @@ import { ArrowRight, ChevronLeft, ChevronRight, FolderKanban, Plus, Search } fro
 import { useApp } from '../context/AppContext';
 import { useNavigation } from '../context/NavigationContext';
 import { ProjectCard } from '../components/project/ProjectCard';
+import { useChatInbox } from '../hooks/useChatInbox';
 import { ErrorBlock, Loading } from '../components/common/LoadStates';
 import { ApiError, errorMessage, workService } from '../services';
 import type { Project } from '../types';
@@ -58,6 +59,7 @@ export const DashboardPage: React.FC = () => {
   const { currentUser, recentProjects } = useApp();
   const { navigate } = useNavigation();
 
+  const inbox = useChatInbox();
   const [filter, setFilter] = useState<FilterChip>('all');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -171,10 +173,14 @@ export const DashboardPage: React.FC = () => {
     });
     if (listApiMissing) {
       const start = (page - 1) * PAGE_SIZE;
-      return list.slice(start, start + PAGE_SIZE);
+      list = list.slice(start, start + PAGE_SIZE);
     }
-    return list;
-  }, [sourceList, listApiMissing, filter, debouncedSearch, page]);
+    // The chat inbox is the live source for unread dots.
+    return list.map((p) => {
+      const unread = inbox.unreadByProject[p.id];
+      return unread === undefined || unread === p.unreadCount ? p : { ...p, unreadCount: unread };
+    });
+  }, [sourceList, listApiMissing, filter, debouncedSearch, page, inbox.unreadByProject]);
 
   const effectiveTotal = listApiMissing
     ? sourceList.filter((p) => {
@@ -199,6 +205,12 @@ export const DashboardPage: React.FC = () => {
           <p className="mt-1 text-sm text-slate-600 dark:text-zinc-400">
             Track quotes, active tasks, and finished deliverables in one place.
           </p>
+          {inbox.totalUnread > 0 && (
+            <p className="mt-2 inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-zinc-300" role="status">
+              <span className="w-2 h-2 rounded-full bg-[#EE6B50]" aria-hidden="true" />
+              {inbox.totalUnread === 1 ? '1 unread message' : `${inbox.totalUnread} unread messages`}
+            </p>
+          )}
         </div>
 
         <button

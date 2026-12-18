@@ -8,6 +8,7 @@ import type { ChatMessage } from '../types';
 import { CHAT_LIMITS, chatService, errorMessage, newClientMessageId, onProjectUpdated, subscribeToProjectChat, type ChatMeta, type MessagePage } from '../services';
 import { validateNewAttachments } from '../lib/attachments';
 import { ChatOutbox, flushOnReconnect, type OutboxItem } from '../lib/chatOutbox';
+import { ChatReadMarker, pickReadTarget } from '../lib/chatReadMarker';
 
 type LoadState = 'loading' | 'ready' | 'error';
 
@@ -183,6 +184,27 @@ export function useProjectChat(projectId: string | null) {
       if (outbox.current === box) outbox.current = null;
     };
   }, [projectId, apply, fail]);
+
+  // Mark as read: the newest message from someone else, once the thread has been visible for a second.
+  const readMarker = useRef<ChatReadMarker | null>(null);
+  useEffect(() => {
+    if (!projectId) return;
+    const marker = new ChatReadMarker((id) => chatService.markRead(projectId, id));
+    readMarker.current = marker;
+    return () => {
+      marker.dispose();
+      if (readMarker.current === marker) readMarker.current = null;
+    };
+  }, [projectId]);
+
+  const readTarget = pickReadTarget(messages);
+  useEffect(() => {
+    const visible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
+    readMarker.current?.note(readTarget, visible());
+    const onVisibility = () => readMarker.current?.note(readTarget, visible());
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [readTarget]);
 
   const loadOlder = useCallback(async () => {
     if (!projectId || !cursor.current || loadingOlder) return;
