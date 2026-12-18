@@ -1,4 +1,4 @@
-/* Authentication: passwordless email OTP sign-in, cross-surface identity check, registration, and sign-out. */
+/* Authentication: email OTP sign-in, password sign-in with 2FA, password reset, cross-surface identity check, registration, and sign-out. */
 import type { UserProfile } from '../types';
 import { ApiError, apiClient, tokenStore } from './apiClient';
 import { mapUser, toApiSegment } from './mappers';
@@ -6,7 +6,10 @@ import { LEGAL_VERSIONS } from '../lib/legal';
 import type {
   ApiAuthSuccess,
   ApiCheckIdentityResponse,
+  ApiLoginBody,
+  ApiLoginResponse,
   ApiOtpPurpose,
+  ApiTwoFactorValidateBody,
   ApiRegisterBody,
   ApiSignupBody,
   ApiUser,
@@ -24,6 +27,13 @@ export type CodeResult =
 /** Plain copy when the backend cannot create an account yet (AXN-02, AUTH-002 / SUB-004). */
 export const SIGNUP_UNAVAILABLE_COPY =
   "We can't create new accounts just yet. Your answers are saved on this device. Please try again later, or contact support.";
+
+/** Result of a password sign-in or of its 2FA step. */
+export type PasswordSignInResult =
+  | { kind: 'signed_in'; user: UserProfile }
+  | { kind: 'two_factor'; email: string; tempToken: string }
+  /** The account belongs to a doer or staff member. No session is kept. */
+  | { kind: 'wrong_surface' };
 
 const IDENTITY_CHECK_FAILED_COPY = "We couldn't check this email right now. Please try again.";
 
@@ -62,6 +72,23 @@ export function readIdentityCheck(res: ApiCheckIdentityResponse | null | undefin
   throw new ApiError(IDENTITY_CHECK_FAILED_COPY, 0, 'server');
 }
 
+/** Keeps a CLIENT session, or revokes any other role's session and reports the wrong surface. */
+async function keepClientSession(res: ApiAuthSuccess): Promise<PasswordSignInResult> {
+  if (!res?.user || typeof res.user.role !== 'string') {
+    throw new ApiError("We couldn't sign you in. Please try again.", 0, 'server');
+  }
+  if (res.user.role.toUpperCase() !== 'CLIENT') {
+    await discardSession({ accessToken: res.accessToken, refreshToken: res.refreshToken });
+    return { kind: 'wrong_surface' };
+  }
+  return { kind: 'signed_in', user: storeSession(res) };
+}
+
+/** LoginDto `expectedRole` makes the backend answer 401 "This portal is restricted to CLIENT accounts..." for other roles. */
+function isWrongRoleError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401 && /restricted to/i.test(err.message);
+}
+
 function isPasswordRequiredError(err: unknown): boolean {
   return err instanceof ApiError && err.status === 400 && err.messages.some((m) => /password/i.test(m));
 }
@@ -89,6 +116,47 @@ export const authService = {
       return { kind: 'wrong_surface' };
     }
     return { kind: 'signed_in', user: storeSession(res as ApiAuthSuccess) };
+  },
+
+  /**
+   * Email and password (POST /auth/login). Sends only LoginDto fields.
+   * `expectedRole: 'CLIENT'` has the backend refuse doer and staff accounts; the role is checked again here.
+   */
+  async login(input: { email: string; password: string; rememberMe?: boolean }): Promise<PasswordSignInResult> {
+    const body: ApiLoginBody = {
+      email: input.email,
+      password: input.password,
+      rememberMe: input.rememberMe !== false,
+      expectedRole: 'CLIENT',
+    };
+    let res: ApiLoginResponse;
+    try {
+      res = await apiClient.post<ApiLoginResponse>('/auth/login', body, { auth: false });
+    } catch (err) {
+      if (isWrongRoleError(err)) return { kind: 'wrong_surface' };
+      throw err;
+    }
+    if ('requires2FA' in res && res.requires2FA) {
+      return { kind: 'two_factor', email: res.email || input.email, tempToken: res.tempToken };
+    }
+    return keepClientSession(res as ApiAuthSuccess);
+  },
+
+  /** Second step of a 2FA sign-in. `tempToken` comes from login() and lasts 5 minutes. */
+  async validate2FA(input: ApiTwoFactorValidateBody): Promise<PasswordSignInResult> {
+    const body: ApiTwoFactorValidateBody = { email: input.email, code: input.code, tempToken: input.tempToken };
+    const res = await apiClient.post<ApiAuthSuccess>('/auth/2fa/validate', body, { auth: false });
+    return keepClientSession(res);
+  },
+
+  /** Emails a reset link. The backend answers the same whether or not the account exists. */
+  async forgotPassword(email: string): Promise<void> {
+    await apiClient.post('/auth/forgot-password', { email }, { auth: false });
+  },
+
+  /** Sets a new password with the token from the reset link. */
+  async resetPassword(token: string, newPassword: string): Promise<void> {
+    await apiClient.post('/auth/reset-password', { token, newPassword }, { auth: false });
   },
 
   /**

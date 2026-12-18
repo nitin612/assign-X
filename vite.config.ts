@@ -9,6 +9,8 @@ import { fileURLToPath, URL } from 'node:url'
  */
 function isDemoBuild(command: 'build' | 'serve', mode: string): boolean {
   const raw = (loadEnv(mode, process.cwd(), 'VITE_').VITE_BACKEND_MODE ?? '').trim().toLowerCase()
+  // Unit tests (vitest runs in mode "test") always exercise the REST client; src/demo has its own tests.
+  if (mode === 'test') return false
   if (raw === 'demo') return true
   if (raw === 'rest' || mode === 'rest') return false
   return command === 'serve' || mode === 'demo'

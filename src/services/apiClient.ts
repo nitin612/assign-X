@@ -250,7 +250,7 @@ class ApiClient {
   }
 
   private async doRefresh(): Promise<string | null> {
-    if (!API_BASE_URL) {
+    if (!API_BASE_URL && !__ASSIGNX_DEMO__) {
       this.expireSession();
       return null;
     }
@@ -290,6 +290,11 @@ class ApiClient {
   }
 
   private async fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number, outer?: AbortSignal): Promise<Response> {
+    if (__ASSIGNX_DEMO__) {
+      // Demo builds (VITE_BACKEND_MODE=demo) answer from local sample data. Remove with src/demo (docs/DEMO-MODE.md).
+      const { demoFetch } = await import('../demo');
+      return demoFetch(url, { ...init, signal: outer });
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new DOMException('timeout', 'TimeoutError')), timeoutMs);
     const onOuterAbort = () => controller.abort(outer?.reason);
@@ -311,7 +316,7 @@ class ApiClient {
   }
 
   private async send(method: Method, path: string, body: BodyInit | undefined, isJson: boolean, opts: RequestOptions, isRetry = false): Promise<Response> {
-    if (!API_BASE_URL) {
+    if (!API_BASE_URL && !__ASSIGNX_DEMO__) {
       throw new ApiError(COPY.unavailable, 0, 'unavailable');
     }
     const headers: Record<string, string> = { Accept: 'application/json', ...(opts.headers || {}) };

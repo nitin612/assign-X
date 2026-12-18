@@ -41,17 +41,36 @@ function emitJoin(projectId: string, attempt = 0) {
   });
 }
 
+let demoSocketLoading = false;
+
 function getSocket(): Socket | null {
   if (socket) return socket;
 
-  socket = io(`${API_ORIGIN}/chat`, {
-    withCredentials: true,
-    // Read the in-memory token on every (re)connect until HTTP-only cookies (AUTH-003) carry it.
-    auth: (cb) => cb(tokenStore.access ? { token: tokenStore.access } : {}),
-    transports: ['websocket', 'polling'],
-    reconnectionDelayMax: 10_000,
-  });
+  if (__ASSIGNX_DEMO__) {
+    // Demo builds use a local stand-in socket. Remove this block with src/demo (docs/DEMO-MODE.md).
+    if (!demoSocketLoading) {
+      demoSocketLoading = true;
+      void import('../demo/socket').then(({ createDemoSocket }) => {
+        demoSocketLoading = false;
+        if (!socket && listeners.size) wireSocket(createDemoSocket() as unknown as Socket);
+      });
+    }
+    return null;
+  }
 
+  return wireSocket(
+    io(`${API_ORIGIN}/chat`, {
+      withCredentials: true,
+      // Read the in-memory token on every (re)connect until HTTP-only cookies (AUTH-003) carry it.
+      auth: (cb) => cb(tokenStore.access ? { token: tokenStore.access } : {}),
+      transports: ['websocket', 'polling'],
+      reconnectionDelayMax: 10_000,
+    }),
+  );
+}
+
+function wireSocket(created: Socket): Socket {
+  socket = created;
   socket.on('connect', () => {
     joined.forEach((_, projectId) => emitJoin(projectId));
     listeners.forEach((l) => l.events.onConnectionChange?.(true));

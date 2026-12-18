@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs
 import { join } from 'node:path';
 
 const OUT = join(process.cwd(), '.rest-check');
-const MARKERS = ['http://localhost:3000', 'Demo mode', 'Demo credentials'];
+const MARKERS = ['http://localhost:3000', 'Demo mode', 'Demo credentials', 'assignx.demo', 'rzp_test_demo'];
 
 rmSync(OUT, { recursive: true, force: true });
 execSync(`npx vite build --mode rest --outDir "${OUT}" --emptyOutDir --logLevel error`, {

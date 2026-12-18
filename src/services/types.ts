@@ -104,6 +104,26 @@ export type ApiVerifyCodeResponse =
       message?: string;
     };
 
+/** Body of POST /auth/login: only fields `LoginDto` declares (be login.dto.ts). */
+export interface ApiLoginBody {
+  email: string;
+  password: string;
+  rememberMe?: boolean;
+  expectedRole?: 'CLIENT';
+}
+
+/** POST /auth/login answers with tokens, or with a 2FA challenge when the account has 2FA on. */
+export type ApiLoginResponse =
+  | ApiAuthSuccess
+  | { requires2FA: true; tempToken: string; email: string; message?: string };
+
+/** Body of POST /auth/2fa/validate (be two-factor.dto.ts `TwoFactorValidateDto`). */
+export interface ApiTwoFactorValidateBody {
+  email: string;
+  code: string;
+  tempToken: string;
+}
+
 /** What the sign-up forms collect. The service turns it into the backend shape. */
 export interface RegisterPayload {
   email: string;
