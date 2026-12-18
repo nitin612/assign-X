@@ -8,7 +8,8 @@ let configError: string | null = null;
 let socketOrigin = '';
 
 if (!resolvedBase) {
-  configError = 'VITE_API_BASE_URL is required in a production REST build.';
+  // Demo builds run on local sample data and need no backend address.
+  if (!isDemo) configError = 'VITE_API_BASE_URL is required in a production REST build.';
 } else {
   try {
     const parsed = new URL(resolvedBase);
