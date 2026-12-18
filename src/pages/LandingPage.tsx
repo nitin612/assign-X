@@ -130,7 +130,7 @@ export const LandingPage: React.FC = () => {
   }, []);
 
   return (
-    <div className="min-h-screen w-full bg-[#FAF8F5] dark:bg-[#07070A] text-slate-900 dark:text-slate-100 font-sans overflow-x-clip relative transition-colors">
+    <div className="min-h-screen w-full bg-[#FAF8F5] dark:bg-[#07070A] text-slate-900 dark:text-slate-100 font-sans overflow-x-clip relative isolate transition-colors">
       <BackgroundMesh />
 
       {/* 1. Navigation */}
