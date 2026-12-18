@@ -6,15 +6,11 @@
    ═══════════════════════════════════════════════════════════ */
 import React, { useState } from 'react';
 import { useNavigation } from '../context/NavigationContext';
-import { useTheme } from '../context/ThemeContext';
 import {
-  Sun,
-  Moon,
   Zap,
   ShieldCheck,
   Lock,
   X,
-  Menu,
   FileText
 } from 'lucide-react';
 import { IntegrationHub } from '../components/landing/IntegrationHub';
@@ -22,20 +18,17 @@ import { FiverrHeroSection } from '../components/landing/FiverrHeroSection';
 import { WorkCategoriesShowcase } from '../components/landing/WorkCategoriesShowcase';
 import { ScrollBlurSection } from '../components/landing/ScrollBlurSection';
 import { BackgroundMesh } from '../components/landing/BackgroundMesh';
+import { SiteHeader } from '../components/common/SiteHeader';
 import VariableFontHoverByLetter from '../components/originkit/ui/variable-font-hover';
 import { Cards } from '../components/ui/cards';
 import { DashboardScrollShowcase } from '../components/landing/DashboardScrollShowcase';
 
 export const LandingPage: React.FC = () => {
   const { navigate } = useNavigation();
-  const { isDark, toggleTheme } = useTheme();
 
   const handleAuthAndNavigate = (targetPath: string = '/dashboard') => {
     navigate(targetPath);
   };
-
-  // Mobile Hamburger Menu State
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Video Demo Modal
   const [showDemoModal, setShowDemoModal] = useState(false);
@@ -48,16 +41,6 @@ export const LandingPage: React.FC = () => {
 
 
 
-  // Scroll listener to activate sticky navbar styling
-  const [isScrolled, setIsScrolled] = useState(false);
-
-  React.useEffect(() => {
-    const handleScroll = () => {
-      setIsScrolled(window.scrollY > 15);
-    };
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
 
   // Testimonials Row 1 (Direct match to reference Image 1)
   const row1Testimonials = [
@@ -144,168 +127,7 @@ export const LandingPage: React.FC = () => {
       {/* Whole Background Ambient Mesh Gradient & Micro-Grid Canvas */}
       <BackgroundMesh />
 
-      {/* ─────────────────────────────────────────────────────────────
-          1. Clean Navbar (Fixed Top, Sticking Reliably During Scroll)
-             * Brand: Pure text "AssignX" (No Logo Icon, No Subtitle)
-             * Navigation: Home, Feature ▾, Pricing, Contact, Blog
-             * Actions: Login + Purple Pill CTA ("Try 7 Day Trial" / "Get Started")
-             * Dynamic scroll transition: seamless at top, frosted glass on scroll
-          ───────────────────────────────────────────────────────────── */}
-      <header
-        className={`fixed top-0 left-0 right-0 z-50 w-full transition-all duration-200 ${isScrolled
-          ? 'bg-[#FAF8F5]/90 dark:bg-[#000000]/90 backdrop-blur-md shadow-xs border-b border-stone-200/60 dark:border-white/10'
-          : 'bg-transparent'
-          }`}
-      >
-        <div className="w-full max-w-[1640px] mx-auto px-4 sm:px-8 lg:px-12 h-16 flex items-center justify-between">
-          {/* Brand Wordmark, Pure Text, High Contrast */}
-          <div
-            onClick={() => navigate('/landing')}
-            className="cursor-pointer group"
-          >
-            <span className="text-2xl font-bold tracking-tight text-slate-950 dark:text-white group-hover:text-[#EE6B50] transition-colors">
-              AssignX
-            </span>
-          </div>
-
-          {/* Center Navigation Links, Highly Visible Slate-900 Text */}
-          <nav className="hidden md:flex items-center gap-8 text-[15px] font-medium text-slate-900 dark:text-slate-100 dark:text-slate-200">
-            <a href="#overview" className="text-slate-950 dark:text-white font-semibold hover:text-[#EE6B50] transition-colors">
-              Home
-            </a>
-            <a href="#capabilities" className="text-slate-800 dark:text-slate-200 hover:text-[#EE6B50] dark:hover:text-white transition-colors flex items-center gap-1">
-              <span>Features</span>
-              <span className="text-[10px] text-slate-500">▾</span>
-            </a>
-            <a href="#work-categories" className="text-slate-800 dark:text-slate-200 hover:text-[#EE6B50] dark:hover:text-white transition-colors">
-              Categories
-            </a>
-            <a href="#integrations" className="text-slate-800 dark:text-slate-200 hover:text-[#EE6B50] dark:hover:text-white transition-colors">
-              Workflow
-            </a>
-            <a href="#insights" className="text-slate-800 dark:text-slate-200 hover:text-[#EE6B50] dark:hover:text-white transition-colors">
-              Blog
-            </a>
-            <a href="#testimonials" className="text-slate-800 dark:text-slate-200 hover:text-[#EE6B50] dark:hover:text-white transition-colors">
-              Testimonials
-            </a>
-          </nav>
-
-          {/* Right Actions (Desktop): Theme Toggle + Login + Pill CTA */}
-          <div className="hidden md:flex items-center gap-4 sm:gap-5">
-            <button
-              onClick={toggleTheme}
-              aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-              title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="w-9 h-9 rounded-full flex items-center justify-center bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/90 dark:hover:bg-slate-700 text-slate-700 dark:text-amber-300 border border-slate-200/80 dark:border-slate-700/80 shadow-2xs transition-all cursor-pointer"
-            >
-              {isDark ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-slate-700" />}
-            </button>
-            <button
-              onClick={() => navigate('/login')}
-              className="text-[15px] font-semibold text-slate-900 dark:text-white hover:text-[#EE6B50] transition-colors cursor-pointer"
-            >
-              Login
-            </button>
-            <button
-              onClick={() => navigate('/create')}
-              className="bg-gradient-to-b from-[#FA795C] to-[#D95236] hover:brightness-105 active:scale-98 text-white text-sm font-semibold px-6 py-2.5 rounded-full shadow-xs hover:shadow transition-all cursor-pointer"
-            >
-              + Create Work
-            </button>
-          </div>
-
-          {/* Right Actions (Mobile & Tablet): Quick + Create + Hamburger Menu */}
-          <div className="flex md:hidden items-center gap-2">
-            <button
-              onClick={() => navigate('/create')}
-              className="bg-gradient-to-b from-[#FA795C] to-[#D95236] hover:brightness-105 active:scale-95 text-white text-xs font-semibold px-3.5 py-1.5 rounded-full shadow-2xs transition-all cursor-pointer"
-            >
-              + Create
-            </button>
-            <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="w-9 h-9 rounded-xl flex items-center justify-center bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/90 dark:hover:bg-slate-700 text-slate-800 dark:text-white border border-slate-200/80 dark:border-white/10 shadow-2xs transition-all cursor-pointer"
-              aria-label="Toggle navigation menu"
-            >
-              {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
-            </button>
-          </div>
-        </div>
-
-        {/* ── Mobile Slide-down Navigation Drawer ── */}
-        {mobileMenuOpen && (
-          <div className="md:hidden border-b border-stone-200/80 dark:border-white/10 bg-[#FAF8F5]/98 dark:bg-[#0D0D0E]/98 backdrop-blur-2xl px-5 py-5 shadow-2xl animate-fade-in flex flex-col gap-4">
-            <nav className="flex flex-col gap-2.5 text-[15px] font-semibold text-slate-800 dark:text-slate-200">
-              <a
-                href="#overview"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#EE6B50] transition-colors"
-              >
-                Home
-              </a>
-              <a
-                href="#capabilities"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#EE6B50] transition-colors"
-              >
-                Features & Oversight
-              </a>
-              <a
-                href="#work-categories"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#EE6B50] transition-colors"
-              >
-                Work Categories & Demo
-              </a>
-              <a
-                href="#integrations"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#EE6B50] transition-colors"
-              >
-                Delivery Network
-              </a>
-              <a
-                href="#insights"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#EE6B50] transition-colors"
-              >
-                Blog & Insights
-              </a>
-              <a
-                href="#testimonials"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-1.5 px-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 hover:text-[#EE6B50] transition-colors"
-              >
-                Client Reviews
-              </a>
-            </nav>
-
-            <div className="pt-3 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-3">
-              <button
-                onClick={toggleTheme}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-zinc-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
-              >
-                {isDark ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-slate-700" />}
-                <span>{isDark ? 'Light Mode' : 'Dark Mode'}</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  navigate('/login');
-                }}
-                className="text-xs font-semibold text-slate-900 dark:text-white hover:text-[#EE6B50] px-4 py-2 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 cursor-pointer shadow-2xs"
-              >
-                Login to Dashboard
-              </button>
-            </div>
-          </div>
-        )}
-      </header>
-
-      {/* Spacer to guarantee seamless layout flow under the fixed navbar */}
-      <div className="h-16 w-full shrink-0" aria-hidden="true" />
+      <SiteHeader />
 
       {/* ─────────────────────────────────────────────────────────────
           2. Fiverr / Upwork-Inspired Hero Section with Interactive Search & Live Video
