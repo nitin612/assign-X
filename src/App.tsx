@@ -75,6 +75,17 @@ const AppRouter: React.FC = () => {
     }
   }, [authStatus, currentRoute.path, navigate]);
 
+  // Which layout the task form uses, decided once per visit to it: signed-in clients get the
+  // dashboard shell, everyone else the public site. Frozen so signing in mid-flow keeps the form.
+  const onCreate = currentRoute.path === '/create' || currentRoute.path === '/work/new';
+  const [createLayout, setCreateLayout] = React.useState<'app' | 'public' | null>(null);
+  const wantedLayout = !onCreate
+    ? null
+    : authStatus === 'checking'
+      ? createLayout
+      : (createLayout ?? (isLoggedIn ? 'app' : 'public'));
+  if (wantedLayout !== createLayout) setCreateLayout(wantedLayout);
+
   // Public routes render immediately without waiting on session checks
   switch (currentRoute.path) {
     case '/':
@@ -99,7 +110,21 @@ const AppRouter: React.FC = () => {
       return <NotFoundPage />;
     case '/create':
     case '/work/new':
-      // Same tree signed in or out: signing in mid-flow must not remount the flow (AXN-04).
+      if (createLayout === null) {
+        return (
+          <div className="min-h-screen max-w-4xl mx-auto px-6 py-16">
+            <Loading label="Loading..." />
+          </div>
+        );
+      }
+      if (createLayout === 'app') {
+        return (
+          <AppLayout>
+            <ErrorBoundary resetKey={currentRoute.path}>{withPageSuspense(<CreateWorkFlow inApp />)}</ErrorBoundary>
+          </AppLayout>
+        );
+      }
+      // Public visitors keep the site header. Signing in mid-flow must not remount the flow (AXN-04).
       return <ErrorBoundary resetKey={currentRoute.path}>{withPageSuspense(<CreateWorkFlow />)}</ErrorBoundary>;
     default:
       break;

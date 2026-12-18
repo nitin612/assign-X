@@ -36,6 +36,7 @@ export const SiteHeader: React.FC = () => {
   const [featuresOpen, setFeaturesOpen] = useState(false);
   const featuresRef = useRef<HTMLDivElement>(null);
   const onHome = HOME_PATHS.has(currentRoute.path);
+  const onCreatePage = currentRoute.path === '/create' || currentRoute.path === '/work/new';
 
   useEffect(() => {
     const onScroll = () => setIsScrolled(window.scrollY > 10);
@@ -175,6 +176,7 @@ export const SiteHeader: React.FC = () => {
             >
               {isLoggedIn ? 'Go to dashboard' : 'Login'}
             </button>
+            {!onCreatePage && (
             <button
               type="button"
               onClick={() => goToPage('/create')}
@@ -182,9 +184,11 @@ export const SiteHeader: React.FC = () => {
             >
               + Create Work
             </button>
+            )}
           </div>
 
           <div className="flex md:hidden items-center gap-2">
+            {!onCreatePage && (
             <button
               type="button"
               onClick={() => goToPage('/create')}
@@ -192,6 +196,7 @@ export const SiteHeader: React.FC = () => {
             >
               + Create
             </button>
+            )}
             <button
               type="button"
               onClick={() => setMobileMenuOpen((o) => !o)}

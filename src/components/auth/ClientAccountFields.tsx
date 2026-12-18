@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertCircle } from 'lucide-react';
+import { Select } from '../common/Select';
 import { ACQUISITION_SOURCES, CLIENT_SEGMENTS } from '../../config/prdCategories';
 import { useNavigation } from '../../context/NavigationContext';
 import { COUNTRY_DIAL_CODES, type AccountFormValues } from '../../lib/accountValidation';
@@ -115,18 +116,14 @@ export const ClientAccountFields: React.FC<ClientAccountFieldsProps> = ({
           {values.notOnWhatsApp ? 'Phone number' : 'WhatsApp number'} <span className="text-rose-600">*</span>
         </label>
         <div className="flex gap-2">
-          <select
-            aria-label="Country code"
-            value={values.dialCode}
-            onChange={(e) => set('dialCode', e.target.value)}
-            className="min-h-[44px] px-2.5 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-300 dark:border-white/15 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-hidden focus:border-[#EE6B50]"
-          >
-            {COUNTRY_DIAL_CODES.map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.label}
-              </option>
-            ))}
-          </select>
+          <div className="w-[9.5rem] sm:w-44 shrink-0">
+            <Select
+              aria-label="Country code"
+              value={values.dialCode}
+              onChange={(v) => set('dialCode', v)}
+              options={COUNTRY_DIAL_CODES.map((c) => ({ value: c.code, label: c.label }))}
+            />
+          </div>
           <input
             id={`${idPrefix}-phone`}
             type="tel"
@@ -188,38 +185,26 @@ export const ClientAccountFields: React.FC<ClientAccountFieldsProps> = ({
           <label htmlFor={`${idPrefix}-segment`} className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
             You are
           </label>
-          <select
+          <Select
             id={`${idPrefix}-segment`}
             value={values.segment}
-            onChange={(e) => set('segment', e.target.value as AccountFormValues['segment'])}
-            className={inputCls(false)}
-          >
-            <option value="">Select one (optional)</option>
-            {CLIENT_SEGMENTS.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => set('segment', v as AccountFormValues['segment'])}
+            placeholder="Select one (optional)"
+            options={[{ value: '', label: 'Select one (optional)' }, ...CLIENT_SEGMENTS.map((s) => ({ value: s.value, label: s.label }))]}
+          />
         </div>
 
         <div>
           <label htmlFor={`${idPrefix}-source`} className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
             How did you hear about us
           </label>
-          <select
+          <Select
             id={`${idPrefix}-source`}
             value={values.acquisitionSource}
-            onChange={(e) => set('acquisitionSource', e.target.value)}
-            className={inputCls(false)}
-          >
-            <option value="">Select one (optional)</option>
-            {ACQUISITION_SOURCES.map((src) => (
-              <option key={src} value={src}>
-                {src}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => set('acquisitionSource', v)}
+            placeholder="Select one (optional)"
+            options={[{ value: '', label: 'Select one (optional)' }, ...ACQUISITION_SOURCES.map((src) => ({ value: src, label: src }))]}
+          />
         </div>
       </div>
 

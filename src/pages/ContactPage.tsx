@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Select } from '../components/common/Select';
 import { CheckCircle2, Clock, Loader2, Mail, MessageCircle, Paperclip, X } from 'lucide-react';
 import { PublicHeader } from '../components/common/PublicHeader';
 import { PublicFooter } from '../components/common/PublicFooter';
@@ -267,19 +268,13 @@ export const ContactPage: React.FC = () => {
                     <label htmlFor="contact-subject" className="block text-xs font-semibold text-slate-800 dark:text-zinc-200 mb-1.5">
                       Subject <span className="text-rose-600">*</span>
                     </label>
-                    <select
+                    <Select
                       id="contact-subject"
                       value={subject}
                       disabled={submitting}
-                      onChange={(e) => setSubject(e.target.value as ApiContactSubject)}
-                      className={inputCls}
-                    >
-                      {SUBJECT_OPTIONS.map((opt) => (
-                        <option key={opt.slug} value={opt.slug}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(v) => setSubject(v as ApiContactSubject)}
+                      options={SUBJECT_OPTIONS.map((opt) => ({ value: opt.slug, label: opt.label }))}
+                    />
                   </div>
 
                   {isLoggedIn && recentProjects.length > 0 && (
@@ -287,20 +282,14 @@ export const ContactPage: React.FC = () => {
                       <label htmlFor="contact-project" className="block text-xs font-semibold text-slate-800 dark:text-zinc-200 mb-1.5">
                         Related project (optional)
                       </label>
-                      <select
+                      <Select
                         id="contact-project"
                         value={projectId}
                         disabled={submitting}
-                        onChange={(e) => setProjectId(e.target.value)}
-                        className={inputCls}
-                      >
-                        <option value="">No specific project</option>
-                        {recentProjects.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.projectCode} - {p.title}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setProjectId}
+                        placeholder="No specific project"
+                        options={[{ value: '', label: 'No specific project' }, ...recentProjects.map((p) => ({ value: p.id, label: `${p.projectCode} - ${p.title}` }))]}
+                      />
                     </div>
                   )}
 

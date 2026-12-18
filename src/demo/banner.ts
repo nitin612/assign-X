@@ -81,7 +81,7 @@ export function mountDemoBanner(): void {
     const hidden = readHidden();
     const signIn = SIGN_IN_PATHS.some((p) => window.location.pathname.startsWith(p));
     text.textContent = signIn
-      ? 'Demo mode: sample data, nothing is real. Any 6-digit code works.'
+      ? 'Demo mode: sign in with demo@assignx.in and any 6-digit code, or any password.'
       : 'Demo mode: sample data, nothing is real.';
     text.style.display = reset.style.display = hide.style.display = hidden ? 'none' : '';
     chip.style.display = hidden ? '' : 'none';

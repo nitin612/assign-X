@@ -17,7 +17,7 @@ import type {
   PrdProjectStatus,
 } from '../services/types';
 import { demoBus } from './bus';
-import { chatMessage } from './seed';
+import { chatMessage, DEMO_EMAIL } from './seed';
 import { loadState, nextId, saveState, type DemoFile, type DemoProject, type DemoState } from './store';
 
 export interface DemoRequest {
@@ -540,8 +540,10 @@ route('POST', '/auth/verify-code', ({ req, state }) => {
 
 route('POST', '/auth/login', ({ req, state }) => {
   const b = obj(req.body);
-  const user = findUserByEmail(state, str(b.email));
-  if (!user || !str(b.password)) return fail(401, 'Invalid email or password');
+  // Demo: any email and any password sign in. Unknown emails use the sample client account.
+  if (!str(b.email) || !str(b.password)) return fail(401, 'Invalid email or password');
+  const user = findUserByEmail(state, str(b.email)) ?? findUserByEmail(state, DEMO_EMAIL);
+  if (!user) return fail(401, 'Invalid email or password');
   return ok({ message: 'Signed in', user, ...tokensFor(user) });
 }, false);
 

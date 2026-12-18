@@ -5,6 +5,7 @@
  * 403 and 404 render the same 404 page (FR-PR-002).
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Select } from '../../components/common/Select';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -1006,18 +1007,12 @@ export const ProjectDetailPage: React.FC = () => {
             <label htmlFor="flag-reason" className="block text-xs font-semibold text-slate-800 dark:text-zinc-200 mb-1.5">
               Reason
             </label>
-            <select
+            <Select
               id="flag-reason"
               value={flagReason}
-              onChange={(e) => setFlagReason(e.target.value as ApiFlagReason)}
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-sm"
-            >
-              {FLAG_REASONS.map((r) => (
-                <option key={r.slug} value={r.slug}>
-                  {r.label}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setFlagReason(v as ApiFlagReason)}
+              options={FLAG_REASONS.map((r) => ({ value: r.slug, label: r.label }))}
+            />
           </div>
 
           <div>

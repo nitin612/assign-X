@@ -1,5 +1,6 @@
 /* Support & Resolution Center: help, report an issue (POST /tickets), and the client's tickets. */
 import React, { useState } from 'react';
+import { Select } from '../components/common/Select';
 import { useApp } from '../context/AppContext';
 import { useNavigation } from '../context/NavigationContext';
 import {
@@ -278,34 +279,24 @@ export const SupportDisputesPage: React.FC = () => {
           <form onSubmit={handleSubmitIssue} noValidate>
             <div className="form-group">
               <label className="form-label" htmlFor="t-project">Related Request (Optional)</label>
-              <select
+              <Select
                 id="t-project"
-                className="form-select"
                 value={issueForm.projectId}
-                onChange={(e) => setIssueForm({ ...issueForm, projectId: e.target.value })}
-              >
-                <option value="">Not about a specific request</option>
-                {recentProjects.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} ({p.projectCode})
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setIssueForm({ ...issueForm, projectId: v })}
+                placeholder="Not about a specific request"
+                options={[{ value: '', label: 'Not about a specific request' }, ...recentProjects.map((p) => ({ value: p.id, label: `${p.title} (${p.projectCode})` }))]}
+              />
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2" style={{ gap: 'var(--space-4)' }}>
               <div className="form-group">
                 <label className="form-label" htmlFor="t-type">Issue Category</label>
-                <select
+                <Select
                   id="t-type"
-                  className="form-select"
                   value={issueForm.issueType}
-                  onChange={(e) => setIssueForm({ ...issueForm, issueType: e.target.value })}
-                >
-                  {ISSUE_TYPES.map(t => (
-                    <option key={t.value} value={t.value}>{t.label}</option>
-                  ))}
-                </select>
+                  onChange={(v) => setIssueForm({ ...issueForm, issueType: v })}
+                  options={ISSUE_TYPES.map((t) => ({ value: t.value, label: t.label }))}
+                />
               </div>
 
               <div className="form-group">

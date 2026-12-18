@@ -4,6 +4,7 @@
  * No client budget fields, no login wall upfront, dynamic per-category question sets from src/config/prdCategories.ts.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Select } from '../../components/common/Select';
 import {
   ArrowLeft,
   ArrowRight,
@@ -142,7 +143,7 @@ const fieldCls = (hasError?: boolean) =>
       : 'border-stone-300 dark:border-zinc-700 focus:border-[#EE6B50] focus:ring-[#EE6B50]/20'
   }`;
 
-export const CreateWorkFlow: React.FC = () => {
+export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false }) => {
   const { isLoggedIn, completeSignIn, rememberProject } = useApp();
   const { currentRoute, routeState, navigate, clearRouteState } = useNavigation();
   const reducedMotion = usePrefersReducedMotion();
@@ -676,21 +677,15 @@ export const CreateWorkFlow: React.FC = () => {
         {q.helpText && <p className="text-xs text-slate-500 dark:text-zinc-400">{q.helpText}</p>}
 
         {q.type === 'select' && (
-          <select
+          <Select
             id={`q-${q.key}`}
             value={strVal}
-            onChange={(e) => setAnswer(q.key, e.target.value)}
-            aria-invalid={err ? 'true' : undefined}
+            onChange={(v) => setAnswer(q.key, v)}
+            invalid={Boolean(err)}
             aria-describedby={err ? errId : undefined}
-            className={fieldCls(Boolean(err))}
-          >
-            <option value="">Select an option</option>
-            {(q.options ?? []).map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </select>
+            placeholder="Select an option"
+            options={[{ value: '', label: 'Select an option' }, ...(q.options ?? []).map((opt) => ({ value: opt, label: opt }))]}
+          />
         )}
 
         {q.type === 'multi_select' && (
@@ -1558,7 +1553,12 @@ export const CreateWorkFlow: React.FC = () => {
     </div>
   );
 
-  // One stable tree whether or not the client is signed in, so signing in mid-flow never remounts it (AXN-04).
+  // Opened from the dashboard: render inside the app shell, no public header or footer.
+  if (inApp) {
+    return <div className="flex flex-col text-slate-900 dark:text-slate-100">{content}</div>;
+  }
+
+  // One stable tree whether or not the client signs in mid-flow, so signing in never remounts it (AXN-04).
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF8F5] dark:bg-[#09090D] text-slate-900 dark:text-slate-100">
       <PublicHeader />
