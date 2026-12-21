@@ -19,17 +19,11 @@ import { useApp } from '../context/AppContext';
 import { useTheme } from '../context/ThemeContext';
 import { authService, errorMessage } from '../services';
 import { OtpInput } from '../components/common/OtpInput';
-import { ClientAccountFields, CrossSurfaceNotice } from '../components/auth/ClientAccountFields';
-import {
-  EMAIL_REGEX,
-  INITIAL_ACCOUNT_VALUES,
-  toE164,
-  validateAccountFields,
-  type AccountFormValues,
-} from '../lib/accountValidation';
+import { CrossSurfaceNotice } from '../components/auth/ClientAccountFields';
+import { EMAIL_REGEX } from '../lib/accountValidation';
 import { track } from '../lib/analytics';
 
-type Step = 'email' | 'code' | 'register' | 'password' | 'two_factor' | 'forgot' | 'reset';
+type Step = 'email' | 'code' | 'password' | 'two_factor' | 'forgot' | 'reset';
 type CardStep = Exclude<Step, 'two_factor' | 'forgot'>;
 
 const RESEND_SECONDS = 60;
@@ -69,18 +63,14 @@ const NoticeBox: React.FC<{ message: string }> = ({ message }) => (
 
 export const LoginPage: React.FC = () => {
   const { navigate, currentRoute } = useNavigation();
-  const { completeSignIn } = useApp();
+  const { completeSignIn, beginPendingSignup } = useApp();
   const { isDark, toggleTheme } = useTheme();
 
   const resetToken = currentRoute.query.reset;
   const [step, setStep] = useState<Step>(resetToken ? 'reset' : 'email');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
-  const [signupToken, setSignupToken] = useState<string | undefined>(undefined);
-  const [account, setAccount] = useState<AccountFormValues>(INITIAL_ACCOUNT_VALUES);
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof AccountFormValues, string>>>({});
   const [crossSurfaceError, setCrossSurfaceError] = useState<string | null>(null);
-  const [termsAccepted, setTermsAccepted] = useState(false);
 
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -189,11 +179,9 @@ export const LoginPage: React.FC = () => {
         showWrongSurface();
         return;
       }
-      setSignupToken(res.signupToken);
-      setAccount({ ...INITIAL_ACCOUNT_VALUES, email: res.email });
-      setFieldErrors({});
-      setStep('register');
-      setNotice(null);
+      // New email: open the dashboard with only the profile section usable.
+      beginPendingSignup({ email: res.email, signupToken: res.signupToken });
+      navigate('/dashboard');
     } catch (err) {
       const nextAttempts = failedAttempts + 1;
       setFailedAttempts(nextAttempts);
@@ -203,71 +191,6 @@ export const LoginPage: React.FC = () => {
         setError('Too many failed attempts. Request a new code to try again.');
       } else {
         setError(errorMessage(err, 'That code did not match. Please try again.'));
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setCrossSurfaceError(null);
-
-    const validation = validateAccountFields({ ...account, email: cleanEmail });
-    if (Object.keys(validation).length > 0) {
-      setFieldErrors(validation);
-      if (validation.dateOfBirth === 'You must be 18 or over to use AssignX.') {
-        track('signup_blocked', { reason: 'age' });
-      }
-      return;
-    }
-    if (!termsAccepted) {
-      setError('Please accept the Terms of Service and Refund Policy to continue.');
-      return;
-    }
-
-    const e164 = toE164(account.dialCode, account.phoneNumber);
-    setLoading(true);
-    try {
-      const blocked = await checkCrossSurface({ email: cleanEmail, phoneE164: e164 });
-      if (blocked) return;
-
-      const acquisitionSource =
-        account.acquisitionSource === 'Other'
-          ? account.acquisitionOther.trim() || 'Other'
-          : account.acquisitionSource || undefined;
-
-      const user = await authService.register(
-        {
-          email: cleanEmail,
-          fullName: account.fullName.trim(),
-          phoneE164: e164,
-          dateOfBirth: account.dateOfBirth,
-          segment: account.segment || undefined,
-          businessName:
-            account.segment === 'business' || account.segment === 'agency'
-              ? account.businessName.trim() || undefined
-              : undefined,
-          acquisitionSource,
-          notOnWhatsapp: account.notOnWhatsApp,
-        },
-        { signupToken },
-      );
-
-      track('account_created', {
-        segment: account.segment || undefined,
-        acquisition_source: acquisitionSource,
-        has_whatsapp: !account.notOnWhatsApp,
-      });
-      finish(user);
-    } catch (err) {
-      const msg = errorMessage(err);
-      if (/expert platform|doer|another surface/i.test(msg)) {
-        setCrossSurfaceError(CROSS_SURFACE_MSG);
-        track('signup_blocked', { reason: 'cross_surface' });
-      } else {
-        setError(msg);
       }
     } finally {
       setLoading(false);
@@ -388,10 +311,6 @@ export const LoginPage: React.FC = () => {
     code: {
       title: 'Check your email',
       subtitle: `Enter the 6-digit code sent to ${cleanEmail}.`,
-    },
-    register: {
-      title: 'Complete your client profile',
-      subtitle: 'Your email is verified. Add your contact details to access your dashboard.',
     },
     password: {
       title: 'Client Sign In',
@@ -692,68 +611,6 @@ export const LoginPage: React.FC = () => {
                 </form>
               )}
 
-              {cardStep === 'register' && (
-                <form onSubmit={handleRegister} className="space-y-4" noValidate>
-                  <ClientAccountFields
-                    values={{ ...account, email: cleanEmail }}
-                    onChange={(next) => {
-                      setAccount(next);
-                      setFieldErrors({});
-                    }}
-                    errors={fieldErrors}
-                    onBlurIdentity={(field) => {
-                      if (field === 'phone') {
-                        const e164 = toE164(account.dialCode, account.phoneNumber);
-                        if (e164.length >= 8) void checkCrossSurface({ phoneE164: e164 }).catch(() => undefined);
-                      }
-                    }}
-                    emailReadOnly
-                    idPrefix="login-reg"
-                  />
-
-                  <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-zinc-300 cursor-pointer select-none pt-1">
-                    <input
-                      type="checkbox"
-                      checked={termsAccepted}
-                      onChange={(e) => setTermsAccepted(e.target.checked)}
-                      className="mt-0.5 w-4 h-4 rounded accent-[#EE6B50]"
-                    />
-                    <span>
-                      I agree to the{' '}
-                      <a
-                        href="/terms-of-service"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="underline font-semibold text-slate-900 dark:text-white"
-                      >
-                        Terms of Service
-                      </a>{' '}
-                      and{' '}
-                      <a
-                        href="/refund-policy"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="underline font-semibold text-slate-900 dark:text-white"
-                      >
-                        Refund Policy
-                      </a>
-                      .
-                    </span>
-                  </label>
-
-                  <button type="submit" disabled={loading || !termsAccepted} className={primaryBtn}>
-                    {loading ? (
-                      spinner
-                    ) : (
-                      <>
-                        <span>Create client account</span>
-                        <ArrowRight className="w-4 h-4" />
-                      </>
-                    )}
-                  </button>
-                </form>
-              )}
-
               {cardStep === 'password' && (
                 <form onSubmit={signInWithPassword} className="space-y-3 sm:space-y-3.5" noValidate>
                   {emailField(false)}
@@ -803,29 +660,27 @@ export const LoginPage: React.FC = () => {
                 </form>
               )}
 
-              {cardStep !== 'register' && (
-                <p className="mt-3.5 sm:mt-4 text-[11px] text-center text-slate-400 font-normal leading-relaxed">
-                  By continuing, you agree to AssignX's{' '}
-                  <a
-                    href="/terms-of-service"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline hover:text-slate-600 dark:hover:text-slate-300"
-                  >
-                    Terms of Service
-                  </a>{' '}
-                  and{' '}
-                  <a
-                    href="/privacy-policy"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline hover:text-slate-600 dark:hover:text-slate-300"
-                  >
-                    Privacy Policy
-                  </a>
-                  .
-                </p>
-              )}
+              <p className="mt-3.5 sm:mt-4 text-[11px] text-center text-slate-400 font-normal leading-relaxed">
+                By continuing, you agree to AssignX's{' '}
+                <a
+                  href="/terms-of-service"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline hover:text-slate-600 dark:hover:text-slate-300"
+                >
+                  Terms of Service
+                </a>{' '}
+                and{' '}
+                <a
+                  href="/privacy-policy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline hover:text-slate-600 dark:hover:text-slate-300"
+                >
+                  Privacy Policy
+                </a>
+                .
+              </p>
             </motion.div>
           </div>
         </div>

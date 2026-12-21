@@ -16,6 +16,12 @@ import {
 export type LoadState = 'idle' | 'loading' | 'ready' | 'error';
 export type AuthStatus = 'checking' | 'signed_in' | 'signed_out';
 
+/** A verified email with no account yet. The dashboard opens with only the profile form usable. */
+export interface PendingSignup {
+  email: string;
+  signupToken?: string;
+}
+
 interface Loadable<T> {
   data: T;
   state: LoadState;
@@ -27,6 +33,12 @@ interface AppContextType {
   authStatus: AuthStatus;
   isLoggedIn: boolean;
   currentUser: UserProfile | null;
+  /** Set when the email is verified but the client profile is not complete yet. */
+  pendingSignup: PendingSignup | null;
+  /** Opens the dashboard in profile-completion mode after a verified email with no account. */
+  beginPendingSignup: (pending: PendingSignup) => void;
+  /** Drops the pending profile (used by "Log out" before the profile is complete). */
+  cancelPendingSignup: () => void;
   /** Call after any successful sign-in flow (password, 2FA, email code, register). */
   completeSignIn: (user: UserProfile) => void;
   setCurrentUser: (user: UserProfile) => void;
@@ -66,6 +78,30 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 const RECENT_KEY = 'assignx.recentProjectIds';
+const PENDING_SIGNUP_KEY = 'assignx.pendingSignup';
+
+function readPendingSignup(): PendingSignup | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_SIGNUP_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object' && typeof (parsed as PendingSignup).email === 'string') {
+      const { email, signupToken } = parsed as PendingSignup;
+      return { email, signupToken: typeof signupToken === 'string' ? signupToken : undefined };
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+function writePendingSignup(pending: PendingSignup | null) {
+  try {
+    if (pending) sessionStorage.setItem(PENDING_SIGNUP_KEY, JSON.stringify(pending));
+    else sessionStorage.removeItem(PENDING_SIGNUP_KEY);
+  } catch {
+    /* ignore */
+  }
+}
 const MAX_RECENT = 20;
 
 function readRecentIds(): string[] {
@@ -100,6 +136,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Always try /auth/me (and cookie/session refresh on 401) on boot so reloads preserve sessions.
   const [authStatus, setAuthStatus] = useState<AuthStatus>('checking');
   const [currentUser, setCurrentUserState] = useState<UserProfile | null>(null);
+  const [pendingSignup, setPendingSignup] = useState<PendingSignup | null>(readPendingSignup);
 
   const [categories, setCategories] = useState<Category[]>(FALLBACK_CATEGORIES);
   const [recentProjects, setRecentProjects] = useState<Project[]>([]);
@@ -130,12 +167,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   /* ---------- Auth ---------- */
 
+  const beginPendingSignup = useCallback((pending: PendingSignup) => {
+    writePendingSignup(pending);
+    setPendingSignup(pending);
+  }, []);
+
+  const cancelPendingSignup = useCallback(() => {
+    writePendingSignup(null);
+    setPendingSignup(null);
+  }, []);
+
   const completeSignIn = useCallback((user: UserProfile) => {
+    writePendingSignup(null);
+    setPendingSignup(null);
     setCurrentUserState(user);
     setAuthStatus('signed_in');
   }, []);
 
   const logoutUser = useCallback(async () => {
+    writePendingSignup(null);
+    setPendingSignup(null);
     disconnectRealtime();
     await authService.logout();
     resetSessionData();
@@ -305,6 +356,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       authStatus,
       isLoggedIn,
       currentUser,
+      pendingSignup,
+      beginPendingSignup,
+      cancelPendingSignup,
       completeSignIn,
       setCurrentUser: setCurrentUserState,
       logoutUser,
@@ -331,7 +385,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       toggleSidebar,
     }),
     [
-      authStatus, isLoggedIn, currentUser, completeSignIn, logoutUser, refreshUserProfile, categories,
+      authStatus, isLoggedIn, currentUser, pendingSignup, beginPendingSignup, cancelPendingSignup, completeSignIn, logoutUser, refreshUserProfile, categories,
       recentProjects, rememberProject, drafts, reloadDrafts, notifications, unreadCount, reloadNotifications,
       markNotificationAsRead, markAllNotificationsAsRead, tickets, reloadTickets, createTicket, searchQuery,
       mobileMenuOpen, sidebarCollapsed, setSidebarCollapsed, toggleSidebar,

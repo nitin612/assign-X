@@ -1,12 +1,15 @@
-/* App shell: sidebar + main content + compact legal footer (FR-MK-009). */
+/* App shell: sidebar + main content. The compact legal footer (FR-MK-009) shows on Settings and Help only. */
 import React from 'react';
 import { AppSidebar } from './AppSidebar';
 import { Menu } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { useNavigation } from '../../context/NavigationContext';
 import { PublicFooter } from '../common/PublicFooter';
 
 export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { setMobileMenuOpen } = useApp();
+  const { currentRoute } = useNavigation();
+  const showLegalFooter = currentRoute.path === '/settings' || currentRoute.path === '/support';
 
   return (
     <div className="app-layout-root">
@@ -26,7 +29,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           <div className="app-content-container">{children}</div>
         </main>
 
-        <PublicFooter compact />
+        {showLegalFooter && <PublicFooter compact />}
       </div>
     </div>
   );

@@ -361,11 +361,11 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
             </span>
           </div>
         )}
-        {chat.state === 'loading' && <Loading label="Loading messages..." />}
+        {chat.state === 'loading' && <Loading label="Loading messages..." variant="chat" />}
         {chat.state === 'error' && <ErrorBlock message={chat.error ?? 'Could not load messages.'} onRetry={() => void chat.reload()} />}
         {chat.state === 'ready' && (
           <>
-            {chat.loadingOlder && <Loading label="Loading older messages..." />}
+            {chat.loadingOlder && <Loading label="Loading older messages..." variant="chat" />}
             {chat.messages.length === 0 && (
               <p className="m-auto text-center text-sm text-slate-500 dark:text-zinc-400 max-w-xs">
                 No messages yet. Ask your Coordinator anything about this request.

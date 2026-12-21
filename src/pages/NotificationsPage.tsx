@@ -49,7 +49,7 @@ export const NotificationsPage: React.FC = () => {
   const isLoading = (notifications.state === 'loading' || notifications.state === 'idle') && notifications.data.length === 0;
 
   return (
-    <div className="w-full max-w-5xl mx-auto pb-12">
+    <div className="w-full pt-4 sm:pt-6 pb-12">
       <div className="flex items-center justify-between gap-4 mb-5 flex-wrap">
         <div>
           <div className="h-[46px] flex items-center">
@@ -100,7 +100,7 @@ export const NotificationsPage: React.FC = () => {
 
       {/* Notifications List */}
       {isLoading ? (
-        <Loading label="Loading notifications..." />
+        <Loading label="Loading notifications..." variant="list" count={6} />
       ) : filteredNotifications.length === 0 ? (
         notifications.state === 'error' ? null : (
           <EmptyState

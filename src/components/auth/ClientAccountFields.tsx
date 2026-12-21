@@ -3,7 +3,7 @@ import { AlertCircle } from 'lucide-react';
 import { Select } from '../common/Select';
 import { ACQUISITION_SOURCES, CLIENT_SEGMENTS } from '../../config/prdCategories';
 import { useNavigation } from '../../context/NavigationContext';
-import { COUNTRY_DIAL_CODES, type AccountFormValues } from '../../lib/accountValidation';
+import { COUNTRY_DIAL_CODES, dialCodeRule, sanitizePhoneInput, type AccountFormValues } from '../../lib/accountValidation';
 
 export const CrossSurfaceNotice: React.FC<{ message: string }> = ({ message }) => {
   const { navigate } = useNavigation();
@@ -57,6 +57,8 @@ export const ClientAccountFields: React.FC<ClientAccountFieldsProps> = ({
   const set = <K extends keyof AccountFormValues>(key: K, val: AccountFormValues[K]) =>
     onChange({ ...values, [key]: val });
 
+  const phoneRule = dialCodeRule(values.dialCode);
+  const phoneDigits = values.phoneNumber.replace(/\D/g, '').length;
   const showBusinessName = values.segment === 'business' || values.segment === 'agency';
 
   return (
@@ -120,7 +122,8 @@ export const ClientAccountFields: React.FC<ClientAccountFieldsProps> = ({
             <Select
               aria-label="Country code"
               value={values.dialCode}
-              onChange={(v) => set('dialCode', v)}
+              // Keep the number within the new country's length.
+              onChange={(v) => onChange({ ...values, dialCode: v, phoneNumber: sanitizePhoneInput(v, values.phoneNumber) })}
               options={COUNTRY_DIAL_CODES.map((c) => ({ value: c.code, label: c.label }))}
             />
           </div>
@@ -129,16 +132,24 @@ export const ClientAccountFields: React.FC<ClientAccountFieldsProps> = ({
             type="tel"
             inputMode="tel"
             value={values.phoneNumber}
-            onChange={(e) => set('phoneNumber', e.target.value)}
+            onChange={(e) => set('phoneNumber', sanitizePhoneInput(values.dialCode, e.target.value))}
             onBlur={() => onBlurIdentity?.('phone')}
-            placeholder="9876543210"
+            placeholder={phoneRule?.example ?? '9876543210'}
+            maxLength={phoneRule?.max ?? 14}
+            pattern="[0-9]*"
             autoComplete="tel-national"
             required
             aria-invalid={errors.phoneNumber ? 'true' : undefined}
-            aria-describedby={errors.phoneNumber ? `${idPrefix}-phone-err` : undefined}
+            aria-describedby={`${idPrefix}-phone-help${errors.phoneNumber ? ` ${idPrefix}-phone-err` : ''}`}
             className={`flex-1 ${inputCls(Boolean(errors.phoneNumber))}`}
           />
         </div>
+        {phoneRule && (
+          <p id={`${idPrefix}-phone-help`} className="mt-1 text-xs text-slate-500 dark:text-zinc-400">
+            {phoneRule.min === phoneRule.max ? phoneRule.max : `${phoneRule.min} to ${phoneRule.max}`} digits, without the
+            leading 0 ({phoneDigits}/{phoneRule.max})
+          </p>
+        )}
         <label className="mt-2 inline-flex items-center gap-2 min-h-[36px] text-xs text-slate-600 dark:text-zinc-400 cursor-pointer select-none">
           <input
             type="checkbox"

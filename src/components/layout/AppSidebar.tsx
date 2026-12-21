@@ -7,7 +7,8 @@ import {
   Settings,
   HelpCircle,
   Sun,
-  Moon
+  Moon,
+  Lock
 } from 'lucide-react';
 import { useNavigation } from '../../context/NavigationContext';
 import { useApp } from '../../context/AppContext';
@@ -24,11 +25,18 @@ export const AppSidebar: React.FC = () => {
     sidebarCollapsed,
     toggleSidebar,
     logoutUser,
-    currentUser
+    currentUser,
+    isLoggedIn,
+    pendingSignup,
+    cancelPendingSignup
   } = useApp();
 
-  const displayName = currentUser?.fullName || (currentUser?.firstName ? `${currentUser.firstName} ${currentUser.lastName || ''}`.trim() : currentUser?.email || 'Your account');
-  const displayEmail = currentUser?.email || '';
+  // Profile not complete yet: everything but the dashboard (where the profile form lives) is locked.
+  const profilePending = !isLoggedIn && pendingSignup !== null;
+  const LOCKED_HINT = 'Complete your profile to unlock';
+
+  const displayName = currentUser?.fullName || (currentUser?.firstName ? `${currentUser.firstName} ${currentUser.lastName || ''}`.trim() : currentUser?.email || pendingSignup?.email || 'Your account');
+  const displayEmail = currentUser?.email || pendingSignup?.email || '';
   const displayAvatar = currentUser?.avatarUrl;
   const initials = displayName.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
   const avatar = displayAvatar ? (
@@ -52,7 +60,7 @@ export const AppSidebar: React.FC = () => {
   const activeWorkCount = recentProjects.filter(p => p.status === 'AWAITING_PAYMENT' || p.status === 'DELIVERED').length;
   const unreadNotificationsCount = unreadCount;
 
-  // PRD 9.1 navigation: Dashboard, New task, Credits, Notifications, Settings, Help
+  // Navigation: Dashboard (overview), My tasks (every task), New task, Credits, Notifications, Settings, Help
   const mainNavItems = [
     {
       label: 'Dashboard',
@@ -62,6 +70,17 @@ export const AppSidebar: React.FC = () => {
           <rect width="18" height="16" x="3" y="4" rx="4" />
           <line x1="9" x2="9" y1="4" y2="20" />
           <line x1="15" x2="15" y1="4" y2="20" />
+        </svg>
+      ),
+    },
+    {
+      label: 'My tasks',
+      path: '/tasks',
+      icon: (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect width="8" height="4" x="8" y="2" rx="1" />
+          <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+          <path d="m9 14 2 2 4-4" />
         </svg>
       ),
       badge: activeWorkCount || undefined,
@@ -130,10 +149,19 @@ export const AppSidebar: React.FC = () => {
   const handleLogout = () => {
     setProfileMenuOpen(false);
     setMobileMenuOpen(false);
+    if (profilePending) {
+      // No session exists yet; just drop the unfinished profile.
+      cancelPendingSignup();
+      navigate('/');
+      return;
+    }
     void logoutUser().then(() => navigate('/'));
   };
 
+  const isLocked = (path: string) => profilePending && path !== '/dashboard';
+
   const handleNavigate = (path: string) => {
+    if (isLocked(path)) return;
     navigate(path);
     setMobileMenuOpen(false);
   };
@@ -142,6 +170,8 @@ export const AppSidebar: React.FC = () => {
     if (path === '/dashboard' && (currentRoute.path === '/' || currentRoute.path === '/dashboard')) {
       return true;
     }
+    // A single task's page belongs under My tasks.
+    if (path === '/tasks' && currentRoute.path === '/work') return true;
     return currentRoute.path === path;
   };
 
@@ -184,9 +214,10 @@ export const AppSidebar: React.FC = () => {
           {/* Plus and 3x3 Grid Buttons */}
           <div className={`flex items-center justify-center relative z-10 ${sidebarCollapsed ? 'flex-col gap-1.5' : 'gap-2'}`}>
             <button
-              className="text-white/80 hover:text-white bg-white/5 hover:bg-white/15 w-8 h-8 flex items-center justify-center rounded-xl border border-white/10 transition-colors duration-150 cursor-pointer relative group shadow-2xs"
+              className="text-white/80 hover:text-white bg-white/5 hover:bg-white/15 w-8 h-8 flex items-center justify-center rounded-xl border border-white/10 transition-colors duration-150 cursor-pointer relative group shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white/5"
               onClick={() => handleNavigate('/create')}
-              aria-label="Create Work"
+              disabled={profilePending}
+              aria-label={profilePending ? `Create Work (${LOCKED_HINT})` : 'Create Work'}
             >
               <Plus size={17} strokeWidth={2.4} />
               {sidebarCollapsed && (
@@ -241,26 +272,33 @@ export const AppSidebar: React.FC = () => {
             <nav className={`flex flex-col gap-1 w-full flex-1 ${sidebarCollapsed ? 'items-center overflow-visible' : 'pr-0.5 overflow-y-auto'}`}>
               {mainNavItems.map(item => {
                 const active = isActive(item.path);
+                const locked = isLocked(item.path);
 
                 return (
                   <div
                     key={item.label}
+                    role="link"
+                    aria-disabled={locked || undefined}
+                    title={locked ? LOCKED_HINT : undefined}
                     className={`group relative flex items-center cursor-pointer transition-colors duration-150 ${sidebarCollapsed
                       ? 'w-10 h-10 justify-center rounded-2xl mx-auto'
                       : 'justify-between px-3 py-2 rounded-2xl text-[13.5px]'
                       } ${active
                         ? 'bg-gradient-to-r from-[#FA795C] to-[#D95236] text-white font-semibold shadow-[0_4px_18px_rgba(238,107,80,0.4),inset_0_1px_1px_rgba(255,255,255,0.35)] border border-white/25'
-                        : 'text-white/75 hover:bg-white/12 hover:text-white font-medium'
+                        : locked
+                          ? 'text-white/35 font-medium !cursor-not-allowed'
+                          : 'text-white/75 hover:bg-white/12 hover:text-white font-medium'
                       }`}
                     onClick={() => handleNavigate(item.path)}
                   >
-                    <span className="shrink-0 flex items-center justify-center text-white drop-shadow-2xs">
+                    <span className={`shrink-0 flex items-center justify-center drop-shadow-2xs ${locked ? 'text-white/35' : 'text-white'}`}>
                       {item.icon}
                     </span>
                     {!sidebarCollapsed && (
                       <>
                         <span className="truncate flex-1 ml-2.5 text-left">{item.label}</span>
-                        {item.badge !== undefined && (
+                        {locked && <Lock size={13} className="shrink-0 text-white/40" aria-label="Locked" />}
+                        {!locked && item.badge !== undefined && (
                           <span className={`text-[10.5px] font-bold px-1.5 py-0.2 rounded-full ml-2 ${active
                             ? 'bg-white/30 text-white border border-white/30 shadow-2xs'
                             : 'bg-white/15 text-white/90 border border-white/15'
@@ -275,7 +313,8 @@ export const AppSidebar: React.FC = () => {
                     {sidebarCollapsed && (
                       <div className="pointer-events-none absolute left-full ml-3.5 top-1/2 -translate-y-1/2 px-3 py-1.5 bg-slate-950/95 dark:bg-zinc-900/95 backdrop-blur-xl text-white text-[12px] font-semibold rounded-xl shadow-2xl whitespace-nowrap opacity-0 group-hover:opacity-100 group-hover:translate-x-0 -translate-x-1.5 transition-all duration-150 z-50 flex items-center gap-2 border border-white/20">
                         <span>{item.label}</span>
-                        {item.badge !== undefined && (
+                        {locked && <span className="text-[10.5px] text-white/60 font-normal">({LOCKED_HINT})</span>}
+                        {!locked && item.badge !== undefined && (
                           <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-[#EE6B50] text-white shadow-xs">
                             {item.badge}
                           </span>
@@ -365,7 +404,9 @@ export const AppSidebar: React.FC = () => {
                       setProfileMenuOpen(true);
                       handleNavigate('/settings');
                     }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-colors text-left cursor-pointer border ${currentRoute.path === '/settings'
+                    disabled={profilePending}
+                    title={profilePending ? LOCKED_HINT : undefined}
+                    className={`disabled:opacity-40 disabled:cursor-not-allowed w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-colors text-left cursor-pointer border ${currentRoute.path === '/settings'
                       ? 'bg-gradient-to-r from-[#FA795C] to-[#D95236] text-white border-white/20 shadow-sm shadow-orange-500/30'
                       : 'border-transparent text-white/80 hover:bg-white/10 hover:text-white'
                       }`}
@@ -380,7 +421,9 @@ export const AppSidebar: React.FC = () => {
                       setProfileMenuOpen(true);
                       handleNavigate('/support');
                     }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-colors text-left cursor-pointer border ${currentRoute.path === '/support'
+                    disabled={profilePending}
+                    title={profilePending ? LOCKED_HINT : undefined}
+                    className={`disabled:opacity-40 disabled:cursor-not-allowed w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-colors text-left cursor-pointer border ${currentRoute.path === '/support'
                       ? 'bg-gradient-to-r from-[#FA795C] to-[#D95236] text-white border-white/20 shadow-sm shadow-orange-500/30'
                       : 'border-transparent text-white/80 hover:bg-white/10 hover:text-white'
                       }`}

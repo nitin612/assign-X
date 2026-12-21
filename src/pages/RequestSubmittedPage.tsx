@@ -65,7 +65,7 @@ export const RequestSubmittedPage: React.FC = () => {
       </div>
     );
   }
-  if (!project) return <Loading label="Loading your request..." />;
+  if (!project) return <Loading label="Loading your request..." variant="page" />;
 
   const active = currentStep(project.status);
 

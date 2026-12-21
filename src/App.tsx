@@ -24,7 +24,11 @@ const TermsOfServicePage = lazy(() => import('./pages/LegalPages').then((m) => (
 const RefundPolicyPage = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.RefundPolicyPage })));
 
 // Authenticated app pages
+const CompleteProfileSection = lazy(() =>
+  import('./components/auth/CompleteProfileSection').then((m) => ({ default: m.CompleteProfileSection })),
+);
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const TasksPage = lazy(() => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
 const RequestSubmittedPage = lazy(() => import('./pages/RequestSubmittedPage').then((m) => ({ default: m.RequestSubmittedPage })));
 const ProjectDetailPage = lazy(() => import('./pages/project-detail/ProjectDetailPage').then((m) => ({ default: m.ProjectDetailPage })));
 const CreditsPage = lazy(() => import('./pages/CreditsPage').then((m) => ({ default: m.CreditsPage })));
@@ -35,8 +39,8 @@ const SupportDisputesPage = lazy(() => import('./pages/SupportDisputesPage').the
 const withPageSuspense = (node: React.ReactNode) => (
   <Suspense
     fallback={
-      <div className="min-h-[40vh] max-w-4xl mx-auto px-6 py-12">
-        <Loading label="Loading..." />
+      <div className="min-h-[40vh] w-full py-4 sm:py-6">
+        <Loading label="Loading..." variant="page" />
       </div>
     }
   >
@@ -55,6 +59,7 @@ const RedirectTo: React.FC<{ path: string }> = ({ path }) => {
 
 const PROTECTED_PATHS = new Set([
   '/dashboard',
+  '/tasks',
   '/work',
   '/submitted',
   '/credits',
@@ -65,15 +70,17 @@ const PROTECTED_PATHS = new Set([
 
 const AppRouter: React.FC = () => {
   const { currentRoute, navigate } = useNavigation();
-  const { authStatus, isLoggedIn } = useApp();
+  const { authStatus, isLoggedIn, pendingSignup } = useApp();
+  // Verified email, profile not complete yet: only the dashboard's profile section is usable.
+  const profilePending = !isLoggedIn && pendingSignup !== null;
 
   // Redirect unauthenticated access on protected routes to /login?next=... preserving intended destination (PRD 18.7)
   React.useEffect(() => {
-    if (authStatus === 'signed_out' && PROTECTED_PATHS.has(currentRoute.path)) {
+    if (authStatus === 'signed_out' && !profilePending && PROTECTED_PATHS.has(currentRoute.path)) {
       const intended = window.location.pathname + window.location.search;
       navigate(`/login?next=${encodeURIComponent(intended)}`);
     }
-  }, [authStatus, currentRoute.path, navigate]);
+  }, [authStatus, profilePending, currentRoute.path, navigate]);
 
   // Which layout the task form uses, decided once per visit to it: signed-in clients get the
   // dashboard shell, everyone else the public site. Frozen so signing in mid-flow keeps the form.
@@ -110,10 +117,12 @@ const AppRouter: React.FC = () => {
       return <NotFoundPage />;
     case '/create':
     case '/work/new':
+      // Posting work is locked until the profile is complete.
+      if (profilePending) return <RedirectTo path="/dashboard" />;
       if (createLayout === null) {
         return (
-          <div className="min-h-screen max-w-4xl mx-auto px-6 py-16">
-            <Loading label="Loading..." />
+          <div className="min-h-screen max-w-6xl mx-auto px-6 py-16">
+            <Loading label="Loading..." variant="page" />
           </div>
         );
       }
@@ -136,9 +145,21 @@ const AppRouter: React.FC = () => {
 
   if (authStatus === 'checking') {
     return (
-      <div className="min-h-screen max-w-4xl mx-auto px-6 py-16">
-        <Loading label="Loading your account..." />
+      <div className="min-h-screen max-w-6xl mx-auto px-6 py-16">
+        <Loading label="Loading your account..." variant="page" />
       </div>
+    );
+  }
+
+  if (profilePending && pendingSignup) {
+    // Every other section is locked: any protected path lands on the dashboard's profile section.
+    if (currentRoute.path !== '/dashboard') return <RedirectTo path="/dashboard" />;
+    return (
+      <AppLayout>
+        <ErrorBoundary resetKey="complete-profile">
+          {withPageSuspense(<CompleteProfileSection pending={pendingSignup} />)}
+        </ErrorBoundary>
+      </AppLayout>
     );
   }
 
@@ -150,12 +171,14 @@ const AppRouter: React.FC = () => {
     switch (currentRoute.path) {
       case '/dashboard':
         return <DashboardPage />;
+      case '/tasks':
+        return <TasksPage />;
       case '/work':
         if (currentRoute.params.projectId) {
           return <ProjectDetailPage />;
         }
-        // The old "My work" list is retired; the dashboard is the project list (PRD 9.1, AXN-10).
-        return <RedirectTo path="/dashboard" />;
+        // The full task list lives on /tasks; the dashboard is the overview.
+        return <RedirectTo path="/tasks" />;
       case '/submitted':
         return <RequestSubmittedPage />;
       case '/credits':

@@ -70,7 +70,7 @@ export const CreditsPage: React.FC = () => {
     : [];
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+    <div className="w-full py-4 sm:py-6 space-y-6">
       <div>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-950 dark:text-white tracking-tight">
           Credits and referrals
@@ -80,7 +80,7 @@ export const CreditsPage: React.FC = () => {
         </p>
       </div>
 
-      {loading && <Loading label="Loading credits..." />}
+      {loading && <Loading label="Loading credits..." variant="page" />}
       {!loading && error && <ErrorBlock message={error} onRetry={() => void load()} />}
       {!loading && notConnected && (
         <NotAvailable

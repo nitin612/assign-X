@@ -9,7 +9,7 @@ import React, { useEffect, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { Download, FileText, Loader2 } from 'lucide-react';
 import { ApiError, errorMessage, formatBytes, workService, type ApiProjectFile } from '../../services';
-import { NotAvailable } from '../../components/common/LoadStates';
+import { NotAvailable, Skeleton } from '../../components/common/LoadStates';
 
 type Kind = 'snapshots' | 'delivered' | 'completed';
 
@@ -91,7 +91,17 @@ export const ProjectFilesPanel: React.FC<{ projectId: string; kind: Kind; icon?:
   return (
     <div className="space-y-2">
       <p className="text-xs font-bold text-slate-900 dark:text-white">{copy.title}</p>
-      {files === null && !error && <p className="text-xs text-slate-500 dark:text-zinc-400">Loading files...</p>}
+      {files === null && !error && (
+        <div role="status" className="space-y-2">
+          <span className="sr-only">Loading files...</span>
+          {[0, 1].map((i) => (
+            <div key={i} className="flex items-center justify-between gap-3">
+              <Skeleton className="h-3 w-2/5" />
+              <Skeleton className="h-3 w-12" />
+            </div>
+          ))}
+        </div>
+      )}
       {files && files.length === 0 && <p className="text-xs text-slate-500 dark:text-zinc-400">{copy.empty}</p>}
       {files && files.length > 0 && (
         <ul className="space-y-1.5">

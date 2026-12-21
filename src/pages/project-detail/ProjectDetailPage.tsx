@@ -42,6 +42,7 @@ import {
 } from '../../services';
 import { usePaymentConfirmation } from '../../lib/paymentConfirmation';
 import { ProjectFilesPanel } from './ProjectFilesPanel';
+import { ProjectProgress } from './ProjectProgress';
 import { sanitizeViewerHtml } from '../../lib/sanitizeHtml';
 import { getPrdCategory } from '../../config/prdCategories';
 import type { Project } from '../../types';
@@ -83,7 +84,9 @@ export const ProjectDetailPage: React.FC = () => {
     notFound?: boolean;
   } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [mobilePane, setMobilePane] = useState<'details' | 'chat'>('details');
+  // Overview and chat are separate tabs; a "?tab=chat" link opens the chat directly.
+  const [pane, setPane] = useState<'overview' | 'chat'>(currentRoute.query.tab === 'chat' ? 'chat' : 'overview');
+  const [chatSeen, setChatSeen] = useState(currentRoute.query.tab === 'chat');
 
   // Action dialogs
   const [payOpen, setPayOpen] = useState(false);
@@ -130,16 +133,6 @@ export const ProjectDetailPage: React.FC = () => {
         setResult({ id: projectId, project: p });
         rememberProject(p);
         finish();
-        if (
-          p.prdStatus === 'in_progress' ||
-          p.prdStatus === 'in_review' ||
-          p.prdStatus === 'delivered' ||
-          p.prdStatus === 'completed'
-        ) {
-          setMobilePane('chat');
-        } else {
-          setMobilePane('details');
-        }
         if (p.prdStatus === 'awaiting_payment' && p.quote && !p.quote.credits && p.quote.price.currency === 'INR') {
           // PRJ-003 sends quote.credits; until then read the balance from CR-001 (INR paise).
           userService.getCredits().then((credits) => {
@@ -229,11 +222,11 @@ export const ProjectDetailPage: React.FC = () => {
       <div className="max-w-4xl mx-auto px-4 py-8 space-y-4">
         <button
           type="button"
-          onClick={() => navigate('/dashboard')}
+          onClick={() => navigate('/tasks')}
           className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 dark:text-zinc-300 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Dashboard</span>
+          <span>My tasks</span>
         </button>
         <ErrorBlock message={current.error} onRetry={refresh} />
       </div>
@@ -242,8 +235,8 @@ export const ProjectDetailPage: React.FC = () => {
 
   if (!project) {
     return (
-      <div className="max-w-5xl mx-auto px-4 py-8">
-        <Loading label="Loading project..." />
+      <div className="w-full py-4 sm:py-6">
+        <Loading label="Loading task..." variant="detail" />
       </div>
     );
   }
@@ -381,62 +374,25 @@ export const ProjectDetailPage: React.FC = () => {
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-4">
-      {/* Top breadcrumb & header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="w-full py-4 sm:py-6 space-y-4">
+      {/* Page header: back link, task identity, and page-level actions */}
+      <div className="space-y-2">
         <button
           type="button"
-          onClick={() => navigate('/dashboard')}
-          className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 dark:text-zinc-300 hover:text-slate-950 dark:hover:text-white cursor-pointer"
+          onClick={() => navigate('/tasks')}
+          className="min-h-[36px] inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white cursor-pointer"
         >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Back to dashboard</span>
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>My tasks</span>
         </button>
 
-        {/* Mobile pane switcher (PRD 9.3) */}
-        <div className="flex lg:hidden rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-1">
-          <button
-            type="button"
-            onClick={() => setMobilePane('details')}
-            className={`min-h-[40px] px-4 rounded-lg text-xs font-semibold cursor-pointer ${
-              mobilePane === 'details'
-                ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                : 'text-slate-600 dark:text-zinc-400'
-            }`}
-          >
-            Details
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobilePane('chat')}
-            className={`min-h-[40px] px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-              mobilePane === 'chat'
-                ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                : 'text-slate-600 dark:text-zinc-400'
-            }`}
-          >
-            <MessageSquare className="w-3.5 h-3.5" />
-            <span>Chat</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Two-pane layout: ~40% Left Details & Actions / ~60% Right Chat */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* LEFT PANE (~40% -> 5 cols on 12-col grid) */}
-        <section
-          aria-label="Project details and actions"
-          className={`lg:col-span-5 space-y-4 ${mobilePane === 'details' ? 'block' : 'hidden lg:block'}`}
-        >
-          {/* Project Header Card */}
-          <div className="p-5 rounded-2xl bg-white dark:bg-[#121216] border border-slate-200 dark:border-zinc-800 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
                 {categoryLabel(project.prdCategory)}
               </span>
-              <span className="text-xs font-mono font-bold text-slate-600 dark:text-zinc-400">
-                {project.projectCode}
-              </span>
+              <span className="text-xs font-mono font-bold text-slate-600 dark:text-zinc-400">{project.projectCode}</span>
               <span
                 className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
                   TONE_BADGE[STATUS_TONE[project.status]] ?? TONE_BADGE.neutral
@@ -445,39 +401,76 @@ export const ProjectDetailPage: React.FC = () => {
                 {(PRD_STATUS_LABEL as Record<string, string>)[st] ?? (st === 'DRAFT' ? 'Draft' : String(st))}
               </span>
             </div>
-
-            <h1 className="text-xl font-extrabold text-slate-950 dark:text-white tracking-tight">
-              {project.title}
-            </h1>
-
-            <dl className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-zinc-800 text-xs">
-              <div>
-                <dt className="text-slate-500 dark:text-zinc-400">Submitted</dt>
-                <dd className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                  {formatDate(project.createdAt)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-slate-500 dark:text-zinc-400">Timing</dt>
-                <dd className="font-semibold text-slate-900 dark:text-white mt-0.5">
-                  {describeTimeline(project)}
-                </dd>
-              </div>
-              {project.urgency && (
-                <div>
-                  <dt className="text-slate-500 dark:text-zinc-400">Urgency</dt>
-                  <dd className="font-semibold text-slate-900 dark:text-white capitalize mt-0.5">
-                    {project.urgency}
-                  </dd>
-                </div>
-              )}
-              <div>
-                <dt className="text-slate-500 dark:text-zinc-400">Point of contact</dt>
-                <dd className="font-semibold text-slate-900 dark:text-white mt-0.5">Coordinator</dd>
-              </div>
-            </dl>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-950 dark:text-white tracking-tight">{project.title}</h1>
           </div>
 
+          <div className="flex items-center gap-2">
+            {/* Cancel: ONLY rendered in markup before payment (BR-009, AC-11) */}
+            {canSelfCancel && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCancelError(null);
+                  setCancelOpen(true);
+                }}
+                className="min-h-[40px] px-4 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-white dark:bg-transparent text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+              >
+                Cancel task
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <ProjectProgress project={project} />
+
+      {/* Tabs: Overview (quote, actions, brief, details) and Chat (PRD 9.3) */}
+      <div role="tablist" aria-label="Task sections" className="flex items-center gap-1 border-b border-slate-200 dark:border-zinc-800">
+        {([
+          { id: 'overview', label: 'Overview', icon: FileText },
+          { id: 'chat', label: 'Messages', icon: MessageSquare },
+        ] as const).map(({ id, label, icon: Icon }) => {
+          const active = pane === id;
+          const unread = id === 'chat' && !chatSeen && project.unreadCount > 0;
+          return (
+            <button
+              key={id}
+              id={`task-tab-${id}`}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-controls={`task-panel-${id}`}
+              onClick={() => {
+                setPane(id);
+                if (id === 'chat') setChatSeen(true);
+              }}
+              className={`relative min-h-[44px] px-4 -mb-px inline-flex items-center gap-2 text-sm font-semibold border-b-2 transition-colors cursor-pointer ${
+                active
+                  ? 'border-[#EE6B50] text-slate-950 dark:text-white'
+                  : 'border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span>{label}</span>
+              {unread && (
+                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#EE6B50] text-white text-[11px] font-bold inline-flex items-center justify-center">
+                  {project.unreadCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* OVERVIEW: actions and brief in the main column, details beside them */}
+      <div
+        id="task-panel-overview"
+        role="tabpanel"
+        aria-labelledby="task-tab-overview"
+        hidden={pane !== 'overview'}
+        className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
+      >
+        <section aria-label="Task actions and brief" className="lg:col-span-8 space-y-4">
           {/* STATUS-SPECIFIC ACTION BLOCKS */}
           {actionNotice && (
             <div role="status" className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 text-xs sm:text-sm text-emerald-900 dark:text-emerald-200">
@@ -911,31 +904,90 @@ export const ProjectDetailPage: React.FC = () => {
               </div>
             )}
           </div>
-
-          {/* Cancel task link: ONLY rendered in markup before payment (BR-009, AC-11) */}
-          {canSelfCancel && (
-            <div className="pt-1 text-left">
-              <button
-                type="button"
-                onClick={() => {
-                  setCancelError(null);
-                  setCancelOpen(true);
-                }}
-                className="min-h-[44px] inline-flex items-center text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-              >
-                Cancel task
-              </button>
-            </div>
-          )}
         </section>
 
-        {/* RIGHT PANE (~60% -> 7 cols on 12-col grid): Continuous Project Chat */}
-        <section
-          aria-label="Project chat"
-          className={`lg:col-span-7 h-[calc(100vh-11rem)] min-h-[460px] flex flex-col ${
-            mobilePane === 'chat' ? 'flex' : 'hidden lg:flex'
-          }`}
-        >
+        <aside aria-label="Task details" className="lg:col-span-4 space-y-4 lg:sticky lg:top-0">
+          {/* Task details */}
+          <div className="p-5 rounded-2xl bg-white dark:bg-[#121216] border border-slate-200 dark:border-zinc-800 shadow-xs space-y-3">
+            <h2 className="text-sm font-bold text-slate-950 dark:text-white">Details</h2>
+            <dl className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <dt className="text-slate-500 dark:text-zinc-400">Submitted</dt>
+                <dd className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                  {formatDate(project.createdAt)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-slate-500 dark:text-zinc-400">Timing</dt>
+                <dd className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                  {describeTimeline(project)}
+                </dd>
+              </div>
+              {project.urgency && (
+                <div>
+                  <dt className="text-slate-500 dark:text-zinc-400">Urgency</dt>
+                  <dd className="font-semibold text-slate-900 dark:text-white capitalize mt-0.5">
+                    {project.urgency}
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt className="text-slate-500 dark:text-zinc-400">Point of contact</dt>
+                <dd className="font-semibold text-slate-900 dark:text-white mt-0.5">Coordinator</dd>
+              </div>
+            </dl>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPane('chat');
+              setChatSeen(true);
+            }}
+            className="w-full p-4 rounded-2xl bg-white dark:bg-[#121216] border border-slate-200 dark:border-zinc-800 shadow-xs flex items-center gap-3 text-left hover:border-[#EE6B50]/50 transition-colors cursor-pointer"
+          >
+            <span className="w-10 h-10 shrink-0 rounded-xl bg-orange-50 dark:bg-orange-950/40 text-[#D95236] dark:text-[#FA795C] flex items-center justify-center">
+              <MessageSquare className="w-5 h-5" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-slate-950 dark:text-white">Questions about this task?</span>
+              <span className="block text-xs text-slate-500 dark:text-zinc-400">Chat with your Coordinator</span>
+            </span>
+            {!chatSeen && project.unreadCount > 0 && (
+              <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#EE6B50] text-white text-[11px] font-bold inline-flex items-center justify-center">
+                {project.unreadCount}
+              </span>
+            )}
+          </button>
+        </aside>
+      </div>
+
+      {/* CHAT: kept mounted while hidden so live messages and queued sends carry on */}
+      <section
+        id="task-panel-chat"
+        role="tabpanel"
+        aria-labelledby="task-tab-chat"
+        aria-label="Project chat"
+        className={`grid-cols-1 lg:grid-cols-[minmax(240px,300px)_minmax(0,1fr)] gap-4 ${pane === 'chat' ? 'grid' : 'hidden'}`}
+      >
+        {/* The conversation on this task: you and your Coordinator */}
+        <aside aria-label="Conversation" className="rounded-2xl bg-white dark:bg-[#121216] border border-slate-200 dark:border-zinc-800 shadow-xs p-2 self-start">
+          <p className="px-3 pt-2 pb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-zinc-500">Conversation</p>
+          <div
+            aria-current="true"
+            className="min-h-[56px] px-3 py-2.5 rounded-xl flex items-center gap-3 bg-orange-50/70 dark:bg-orange-950/20 border border-[#EE6B50]/40"
+          >
+            <span className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center bg-orange-50 dark:bg-orange-950/50 text-[#D95236] dark:text-orange-400">
+              <ShieldCheck className="w-4 h-4" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-slate-950 dark:text-white truncate">Coordinator</span>
+              <span className="block text-xs text-slate-500 dark:text-zinc-400 truncate">You and your Coordinator</span>
+            </span>
+          </div>
+        </aside>
+
+        <div className="h-[calc(100vh-15rem)] min-h-[460px] min-w-0 flex flex-col">
           <ChatThread
             projectId={project.id}
             variant="tab"
@@ -943,8 +995,8 @@ export const ProjectDetailPage: React.FC = () => {
             projectCode={project.projectCode}
             className="flex-1 h-full"
           />
-        </section>
-      </div>
+        </div>
+      </section>
 
       {/* Cancel confirmation sheet (PRD 9.3, pre-payment only) */}
       {canSelfCancel && (

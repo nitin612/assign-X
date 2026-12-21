@@ -32,7 +32,7 @@ import {
   type ApiNotificationPreferences,
 } from '../services';
 import { CLIENT_SEGMENTS, type ClientSegment } from '../config/prdCategories';
-import { NotAvailable } from '../components/common/LoadStates';
+import { NotAvailable, Skeleton } from '../components/common/LoadStates';
 import type { LoginEvent, SessionItem } from '../types';
 
 type Section = 'profile' | 'notifications' | 'security' | 'danger';
@@ -214,7 +214,7 @@ export const ProfileSettingsPage: React.FC = () => {
     'w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-sm text-slate-900 dark:text-white focus:outline-hidden focus:border-[#EE6B50]';
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+    <div className="w-full py-4 sm:py-6 space-y-6">
       <div>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-950 dark:text-white tracking-tight">
           Settings
@@ -238,7 +238,7 @@ export const ProfileSettingsPage: React.FC = () => {
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
         {/* Section nav + Credits & Help links (Help lives inside Settings on mobile per PRD 9.1) */}
-        <aside className="md:col-span-4 space-y-2">
+        <aside className="md:col-span-4 lg:col-span-3 space-y-2">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
@@ -284,7 +284,7 @@ export const ProfileSettingsPage: React.FC = () => {
         </aside>
 
         {/* Active Section */}
-        <div className="md:col-span-8 space-y-6">
+        <div className="md:col-span-8 lg:col-span-9 space-y-6">
           {section === 'profile' && (
             <form onSubmit={saveProfile} className={`${cardClass} space-y-4`} noValidate>
               <h2 className="text-lg font-bold text-slate-950 dark:text-white">Profile</h2>
@@ -325,8 +325,14 @@ export const ProfileSettingsPage: React.FC = () => {
                   id="set-whatsapp"
                   type="tel"
                   value={phoneE164}
-                  onChange={(e) => setPhoneE164(e.target.value)}
+                  // "+" then at most 15 digits (the E.164 maximum).
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 15);
+                    setPhoneE164(digits ? `+${digits}` : '');
+                  }}
                   placeholder="+919876543210"
+                  inputMode="tel"
+                  maxLength={16}
                   className={inputCls}
                 />
               </div>
@@ -397,7 +403,18 @@ export const ProfileSettingsPage: React.FC = () => {
               </div>
 
               {!prefs ? (
-                <p className="text-sm text-slate-500 dark:text-zinc-400">Loading notification preferences...</p>
+                <div role="status" className="divide-y divide-slate-200 dark:divide-zinc-800">
+                  <span className="sr-only">Loading notification preferences...</span>
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="flex items-center justify-between gap-4 py-3.5">
+                      <div className="flex-1 space-y-2">
+                        <Skeleton className="h-3.5 w-40" />
+                        <Skeleton className="h-2.5 w-64 max-w-full" />
+                      </div>
+                      <Skeleton className="h-6 w-11 rounded-full" />
+                    </div>
+                  ))}
+                </div>
               ) : (
                 <div className="divide-y divide-slate-200 dark:divide-zinc-800">
                   {(

@@ -143,6 +143,9 @@ const fieldCls = (hasError?: boolean) =>
       : 'border-stone-300 dark:border-zinc-700 focus:border-[#EE6B50] focus:ring-[#EE6B50]/20'
   }`;
 
+/** Question types that need a full row; the rest sit two to a row on wider screens. */
+const WIDE_QUESTION_TYPES = new Set<string>(['textarea', 'multi_select', 'text_with_upload', 'yes_upload', 'yes_upload_or_link']);
+
 export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false }) => {
   const { isLoggedIn, completeSignIn, rememberProject } = useApp();
   const { currentRoute, routeState, navigate, clearRouteState } = useNavigation();
@@ -670,7 +673,7 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
     const errId = `q-${q.key}-err`;
 
     return (
-      <div key={q.key} className="space-y-1.5">
+      <div key={q.key} className={`space-y-1.5 ${WIDE_QUESTION_TYPES.has(q.type) ? 'md:col-span-2' : ''}`}>
         <label htmlFor={`q-${q.key}`} className="block text-sm font-semibold text-slate-900 dark:text-white">
           {q.label} {q.required && <span className="text-rose-600">*</span>}
         </label>
@@ -840,7 +843,12 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
   const totalFiles = queuedFiles.length + draft.attachments.length;
 
   const content = (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-10 w-full">
+    <div
+      className={`mx-auto w-full ${
+        // In the dashboard shell the layout already pads the page; use the room it gives.
+        inApp ? 'max-w-6xl py-4 sm:py-6' : 'max-w-5xl px-4 sm:px-6 py-6 sm:py-10'
+      }`}
+    >
       {/* Progress step indicator */}
       <nav aria-label="Submission progress" className="mb-6">
         <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-zinc-400 mb-2">
@@ -915,7 +923,7 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {PRD_CATEGORIES.map((cat) => {
               const selected = draft.category === cat.slug;
               return (
@@ -1016,7 +1024,9 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
             </div>
 
             {/* Category-specific questions rendered from config */}
-            {activeCategory.questions.map(renderQuestionField)}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-5">
+              {activeCategory.questions.map(renderQuestionField)}
+            </div>
 
             {/* Reference files (Max 8 files, 25 MB each, 100 MB total) */}
             <div>

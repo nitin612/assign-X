@@ -101,7 +101,7 @@ export const SupportDisputesPage: React.FC = () => {
     : faqItems;
 
   return (
-    <div className="w-full max-w-6xl mx-auto pb-12">
+    <div className="w-full pt-4 sm:pt-6 pb-12">
       <div className="mb-5">
         <div className="h-[46px] flex items-center">
           <h1 className="text-3xl lg:text-4xl font-extrabold tracking-tight text-slate-950 dark:text-white leading-none">
@@ -363,7 +363,7 @@ export const SupportDisputesPage: React.FC = () => {
             </div>
           )}
           {tickets.state !== 'ready' && tickets.data.length === 0 && tickets.state !== 'error' ? (
-            <Loading label="Loading tickets..." />
+            <Loading label="Loading tickets..." variant="list" count={3} />
           ) : tickets.data.length === 0 ? (
             tickets.state === 'ready' && (
               <EmptyState

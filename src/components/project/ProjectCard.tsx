@@ -8,6 +8,7 @@ import { projectPath } from '../../lib/openProject';
 import { categoryLabel, describeTimeline, formatDate, formatMoney, relativeTime, STATUS_LABEL, STATUS_TONE } from '../../services';
 import type { StatusTone } from '../../services/mappers';
 import { CategoryIcon } from '../common/CategoryIcon';
+import { NEXT_STEP, STAGE, STAGE_COUNT } from '../../lib/projectStage';
 import { AlertCircle, ArrowRight, Calendar, CheckCircle2, Paperclip, ReceiptText, ShieldCheck } from 'lucide-react';
 
 interface ProjectCardProps {
@@ -34,34 +35,6 @@ const TONE_STYLE: Record<StatusTone, { pill: string; dot: string }> = {
   success: { pill: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300', dot: 'bg-emerald-500' },
   danger: { pill: 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300', dot: 'bg-rose-500' },
   neutral: { pill: 'bg-slate-100 text-slate-700 dark:bg-zinc-800 dark:text-zinc-300', dot: 'bg-slate-400' },
-};
-
-/** Where a request is in its life, from its status only. */
-const STAGE: Record<ProjectStatus, number> = {
-  DRAFT: 0,
-  UNDER_REVIEW: 1,
-  AWAITING_QUOTE: 1,
-  AWAITING_PAYMENT: 2,
-  IN_PROGRESS: 3,
-  IN_REVIEW: 3,
-  REVISION_REQUESTED: 3,
-  DELIVERED: 4,
-  COMPLETED: 5,
-  CANCELLED: 0,
-};
-const STAGE_COUNT = 5;
-
-const NEXT_STEP: Record<ProjectStatus, string> = {
-  DRAFT: 'Finish and send',
-  UNDER_REVIEW: 'Quote from AssignX',
-  AWAITING_QUOTE: 'Quote from AssignX',
-  AWAITING_PAYMENT: 'Review your quote',
-  IN_PROGRESS: 'Delivery',
-  IN_REVIEW: 'Delivery',
-  REVISION_REQUESTED: 'Revised delivery',
-  DELIVERED: 'Your review',
-  COMPLETED: 'All done',
-  CANCELLED: 'Cancelled',
 };
 
 const ACTION: Partial<Record<ProjectStatus, string>> = {

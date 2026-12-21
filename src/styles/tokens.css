@@ -142,7 +142,7 @@
   /* ── Layout Constraints ──────────────────────────────────── */
   --sidebar-width:      256px;
   --topbar-height:      64px;
-  --max-content-width:  1320px;
+  --max-content-width:  1600px;
 }
 
 /* ── Dark Mode Design Tokens ────────────────────────────── */
