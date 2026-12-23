@@ -13,6 +13,7 @@ import { ApiError, toApiError, tokenStore } from '../services/apiClient';
 import { SIGNUP_UNAVAILABLE_COPY, authService, readIdentityCheck } from '../services/authService';
 import { workService } from '../services/workService';
 import { sanitizeViewerHtml } from '../lib/sanitizeHtml';
+import { validateAttachmentFiles, validateNewAttachments } from '../lib/attachments';
 import { notificationTarget } from '../lib/notificationTarget';
 import type { NotificationItem } from '../types';
 
@@ -335,5 +336,44 @@ describe('Viewer HTML sanitizer', () => {
     const safe = sanitizeViewerHtml('<p>Hello <strong>World</strong></p><script>alert(1)</script>');
     expect(safe).toContain('<p>Hello <strong>World</strong></p>');
     expect(safe).not.toContain('script');
+  });
+});
+
+describe('Attachment upload security', () => {
+  it('rejects svg, extensionless files, empty files, and BiDi disguised filenames', () => {
+    const svg = new File(['<svg onload="alert(1)"/>'], 'icon.svg', { type: 'image/svg+xml' });
+    const noExt = new File(['hello'], 'payload', { type: 'application/octet-stream' });
+    const bidi = new File(['hello'], 'report\u202Efdp.exe', { type: 'application/pdf' });
+    const empty = new File([], 'empty.pdf', { type: 'application/pdf' });
+
+    expect(validateNewAttachments([svg], 0, 0).accepted).toHaveLength(0);
+    expect(validateNewAttachments([noExt], 0, 0).accepted).toHaveLength(0);
+    expect(validateNewAttachments([bidi], 0, 0).accepted).toHaveLength(0);
+    expect(validateNewAttachments([empty], 0, 0).accepted).toHaveLength(0);
+  });
+
+  it('rejects executable bytes renamed to .png and active-script PDFs, while accepting real PNG and PDF', async () => {
+    const fakePng = new File([new Uint8Array([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00])], 'photo.png', { type: 'image/png' });
+    const scriptPdf = new File(['%PDF-1.7\n1 0 obj << /JS (app.alert(1)) >> endobj\n%%EOF'], 'doc.pdf', {
+      type: 'application/pdf',
+    });
+    const realPng = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])], 'ok.png', {
+      type: 'image/png',
+    });
+    const realPdf = new File(['%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF'], 'ok.pdf', {
+      type: 'application/pdf',
+    });
+
+    const r1 = await validateAttachmentFiles([fakePng], 0, 0);
+    expect(r1.accepted).toHaveLength(0);
+    expect(r1.error).toMatch(/extension/i);
+
+    const r2 = await validateAttachmentFiles([scriptPdf], 0, 0);
+    expect(r2.accepted).toHaveLength(0);
+    expect(r2.error).toMatch(/active scripts/i);
+
+    const r3 = await validateAttachmentFiles([realPng, realPdf], 0, 0);
+    expect(r3.accepted).toHaveLength(2);
+    expect(r3.error).toBeNull();
   });
 });

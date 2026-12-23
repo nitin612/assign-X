@@ -40,7 +40,7 @@ import {
   type PrdCategorySlug,
   type UrgencyTier,
 } from '../../config/prdCategories';
-import { ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, validateNewAttachments } from '../../lib/attachments';
+import { ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, validateAttachmentFiles } from '../../lib/attachments';
 import {
   clearAnonDraft,
   createEmptyDraft,
@@ -297,14 +297,14 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
     setAnswer(key, next);
   };
 
-  const addFiles = (incoming: File[]) => {
+  const addFiles = async (incoming: File[]) => {
     if (!incoming.length) return;
     const existingCount = queuedFiles.length + draft.attachments.length;
     const existingBytes =
       queuedFiles.reduce((s, f) => s + f.file.size, 0) +
       draft.attachments.reduce((s, a) => s + a.sizeBytes, 0);
 
-    const { accepted, error } = validateNewAttachments(incoming, existingCount, existingBytes);
+    const { accepted, error } = await validateAttachmentFiles(incoming, existingCount, existingBytes);
     setStepError(error);
     if (!accepted.length) return;
 

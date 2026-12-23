@@ -3,7 +3,7 @@ import React, { useRef, useState } from 'react';
 import { Loader2, Paperclip, UploadCloud, X } from 'lucide-react';
 import type { Project } from '../../types';
 import { ApiError, errorMessage, formatBytes, workService } from '../../services';
-import { ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, validateNewAttachments } from '../../lib/attachments';
+import { ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, validateAttachmentFiles } from '../../lib/attachments';
 import { Dialog } from '../common/Dialog';
 import { track } from '../../lib/analytics';
 
@@ -35,11 +35,11 @@ export const RequestChangesModal: React.FC<RequestChangesModalProps> = ({
   const beyondFree = exhausted || project.revisionCount >= 3;
   const trimmedLen = feedback.trim().length;
 
-  const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);
     if (fileRef.current) fileRef.current.value = '';
     const existingBytes = files.reduce((s, f) => s + f.size, 0);
-    const { accepted, error: fileErr } = validateNewAttachments(picked, files.length, existingBytes);
+    const { accepted, error: fileErr } = await validateAttachmentFiles(picked, files.length, existingBytes);
     setError(fileErr);
     if (accepted.length) setFiles((prev) => [...prev, ...accepted]);
   };

@@ -5,7 +5,7 @@ import { PublicHeader } from '../components/common/PublicHeader';
 import { PublicFooter } from '../components/common/PublicFooter';
 import { useApp } from '../context/AppContext';
 import { ApiError, errorMessage, formatBytes, ticketService, type ApiContactSubject } from '../services';
-import { ATTACHMENT_ACCEPT, validateNewAttachments } from '../lib/attachments';
+import { ATTACHMENT_ACCEPT, validateAttachmentFiles } from '../lib/attachments';
 import { track } from '../lib/analytics';
 
 /** Labels shown to the client, with the SUP-002 subject slugs sent to the backend. */
@@ -44,11 +44,11 @@ export const ContactPage: React.FC = () => {
   const [ticketRef, setTicketRef] = useState<string | null>(null);
   const [duplicateGuardActive, setDuplicateGuardActive] = useState(false);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const { accepted, error: fileErr } = validateNewAttachments([file], 0, 0);
+    const { accepted, error: fileErr } = await validateAttachmentFiles([file], 0, 0);
     if (fileErr || !accepted.length) {
       setError(fileErr ?? 'File is not supported.');
       return;

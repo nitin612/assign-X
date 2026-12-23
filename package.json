@@ -12,7 +12,7 @@
     "check:copy": "node scripts/copy-guard.mjs",
     "check:rest-build": "node scripts/rest-build-check.mjs",
     "test": "vitest run",
-    "verify": "npm run typecheck && npm run lint && npm run check:copy && npm test && npm run build",
+    "verify": "npm run typecheck && npm run lint && npm run check:copy && npm test && npm run build && npm run check:rest-build",
     "preview": "vite preview"
   },
   "dependencies": {

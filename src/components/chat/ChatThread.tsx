@@ -16,7 +16,7 @@ import {
 import type { ChatAttachment, ChatMessage } from '../../types';
 import { useProjectChat } from '../../hooks/useProjectChat';
 import { CHAT_LIMITS, chatService, dayGroup, errorMessage, formatBytes, formatTime } from '../../services';
-import { ATTACHMENT_ACCEPT, validateNewAttachments } from '../../lib/attachments';
+import { ATTACHMENT_ACCEPT, validateAttachmentFiles } from '../../lib/attachments';
 import { ErrorBlock, Loading } from '../common/LoadStates';
 import { VIRTUALIZE_ABOVE, VirtualMessageList } from './VirtualMessageList';
 
@@ -273,11 +273,11 @@ const ChatThreadInner: React.FC<ChatThreadProps> = ({ projectId, className = '',
     stick.current = true;
   };
 
-  const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const pick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);
     if (fileRef.current) fileRef.current.value = '';
     const existingBytes = files.reduce((sum, f) => sum + f.size, 0);
-    const { accepted, error } = validateNewAttachments(picked, files.length, existingBytes);
+    const { accepted, error } = await validateAttachmentFiles(picked, files.length, existingBytes);
     setLocalError(error);
     if (accepted.length) setFiles((prev) => [...prev, ...accepted]);
   };

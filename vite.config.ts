@@ -26,10 +26,15 @@ function devCspLocalhost(): Plugin {
     name: 'assignx-dev-csp-localhost',
     apply: 'serve',
     transformIndexHtml(html) {
-      return html.replace(
-        "connect-src 'self' https: wss:",
-        "connect-src 'self' https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*",
-      )
+      return html
+        .replace(
+          "script-src 'self' https://checkout.razorpay.com",
+          "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com",
+        )
+        .replace(
+          "connect-src 'self' https: wss:",
+          "connect-src 'self' https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*",
+        )
     },
   }
 }
