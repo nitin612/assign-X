@@ -7,6 +7,7 @@ import {
   disconnectRealtime,
   errorMessage,
   notificationService,
+  onNotification,
   onSessionExpired,
   ticketService,
   workService,
@@ -299,6 +300,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
   }, [isLoggedIn, reloadDrafts, reloadNotifications, reloadTickets]);
+
+  // A notification created or batched on the server: reload the list and the unread badge.
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    return onNotification(() => void reloadNotifications());
+  }, [isLoggedIn, reloadNotifications]);
 
   /* ---------- Projects seen in this tab ---------- */
 
