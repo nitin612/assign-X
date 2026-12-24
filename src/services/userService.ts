@@ -2,6 +2,7 @@
 import type { LoginEvent, SessionItem, UserProfile } from '../types';
 import { apiClient } from './apiClient';
 import { mapLoginEvent, mapSession, mapUser } from './mappers';
+import { mapCreditsSummary, toPersonalInfoRequest } from './backendAdapters';
 import type {
   ApiAccountDeleteResponse,
   ApiCompany,
@@ -42,7 +43,7 @@ export const userService = {
   },
 
   async updatePersonalInfo(payload: PersonalInfoPayload): Promise<UserProfile> {
-    const res = await apiClient.put<{ user: ApiUser }>('/users/me/personal-info', payload);
+    const res = await apiClient.put<{ user: ApiUser }>('/users/me/personal-info', toPersonalInfoRequest(payload));
     return mapUser(res.user);
   },
 
@@ -83,19 +84,11 @@ export const userService = {
     return apiClient.post<ApiAccountDeleteResponse>('/users/me/delete', { confirmation: 'DELETE' });
   },
 
-  /** CR-001 (not built yet). Every amount is INR paise. */
+  /**
+   * CR-001 `GET /credits` (be credits.controller.ts). The backend pages its ledger (20 rows by default,
+   * at most 100); the screen shows one list, so the largest page is asked for. Every amount is INR paise.
+   */
   async getCredits(): Promise<ApiCreditsSummary> {
-    const res = await apiClient.get<ApiCreditsSummary>('/credits');
-    return {
-      balanceInrMinor: typeof res?.balanceInrMinor === 'number' ? res.balanceInrMinor : 0,
-      displayBalance: res?.displayBalance,
-      referral: {
-        code: typeof res?.referral?.code === 'string' ? res.referral.code : '',
-        link: typeof res?.referral?.link === 'string' ? res.referral.link : '',
-        rewardInrMinor: res?.referral?.rewardInrMinor,
-      },
-      earned: readRows(res?.earned, (r: ApiCreditsSummary['earned'][number]) => r, (r) => hasId(r) && typeof (r as { amountInrMinor?: unknown }).amountInrMinor === 'number'),
-      redeemed: readRows(res?.redeemed, (r: ApiCreditsSummary['redeemed'][number]) => r, (r) => hasId(r) && typeof (r as { amountInrMinor?: unknown }).amountInrMinor === 'number'),
-    };
+    return mapCreditsSummary(await apiClient.get<unknown>('/credits?page=1&limit=100'));
   },
 };

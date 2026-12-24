@@ -13,7 +13,8 @@
     "check:rest-build": "node scripts/rest-build-check.mjs",
     "test": "vitest run",
     "verify": "npm run typecheck && npm run lint && npm run check:copy && npm test && npm run build && npm run check:rest-build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:live": "node scripts/live-api-smoke.mjs"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.15.3",

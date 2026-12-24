@@ -139,7 +139,7 @@ export interface RegisterPayload {
 
 /**
  * Body of POST /auth/register today: only fields `RegisterDto` declares (be register.dto.ts).
- * `password` is required there (AXN-02), and the app does not send one.
+ * On main `password` is optional: email-code signup within 30 minutes of verify-code.
  */
 export interface ApiRegisterBody {
   email: string;
@@ -149,6 +149,8 @@ export interface ApiRegisterBody {
   segment?: ApiClientSegment;
   businessName?: string;
   acquisitionSource?: string;
+  notOnWhatsapp?: boolean;
+  timezone?: string;
 }
 
 /** Body of POST /auth/signup (AUTH-002, not built yet). The email comes from the signup token. */
@@ -436,14 +438,20 @@ export interface ApiPublicContactResponse {
   message?: string;
 }
 
-/** PAY-001 `POST /projects/:id/payment-intent` body. The amount is never sent. */
+/**
+ * PAY-001 `POST /projects/:id/payment-intent` body as the pay modal builds it. The amount is never sent.
+ * workService turns it into what the backend accepts (`{ applyCredits, businessGstin? }`, see
+ * services/backendAdapters.ts): `creditsInrMinor` is only the screen's estimate and is not sent,
+ * `billing.gstin` is sent as `businessGstin`.
+ */
 export interface ApiPaymentIntentBody {
   applyCredits: boolean;
   creditsInrMinor?: number;
   billing?: { gstin?: string; businessName?: string; address?: string; state?: string };
+  businessGstin?: string;
 }
 
-/** PAY-001 success (201). */
+/** PAY-001 success, as the pay modal reads it. The backend's flat answer is mapped onto it in services/backendAdapters.ts. */
 export interface ApiPaymentIntentResponse {
   razorpay: {
     keyId: string;
@@ -480,7 +488,7 @@ export interface ApiInvoiceResponse {
   creditNotes?: { number: string; url: string }[];
 }
 
-/** CR-001 `GET /credits`. Every amount is INR paise. */
+/** CR-001 `GET /credits` as the credits screen reads it. Every amount is INR paise. The backend's `{ balancePaise, ledger }` answer is mapped onto it in services/backendAdapters.ts. */
 export interface ApiCreditsSummary {
   balanceInrMinor: number;
   displayBalance?: ApiMoney;

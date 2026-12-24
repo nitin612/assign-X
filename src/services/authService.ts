@@ -203,6 +203,9 @@ export const authService = {
     if (segment) body.segment = segment;
     if (payload.businessName) body.businessName = payload.businessName;
     if (payload.acquisitionSource) body.acquisitionSource = payload.acquisitionSource;
+    // RegisterDto on main accepts both; without notOnWhatsapp the account starts opted in to WhatsApp.
+    if (payload.notOnWhatsapp) body.notOnWhatsapp = true;
+    if (payload.timezone) body.timezone = payload.timezone;
 
     try {
       const res = await apiClient.post<ApiAuthSuccess>('/auth/register', body, { auth: false });

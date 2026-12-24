@@ -9,6 +9,8 @@ import {
   mapProjectAttachment,
   mapProjectListItem,
 } from './mappers';
+import { mapCategoryCatalog, mapPaymentIntentResponse, toPaymentIntentRequest } from './backendAdapters';
+import { env } from '../lib/env';
 import type {
   ApiApproveResponse,
   ApiCancelResponse,
@@ -79,11 +81,18 @@ export const workService = {
   },
 
   /**
-   * Categories come from the PRD config in src/config/prdCategories.ts. Today's `GET /work/categories`
-   * returns the old nine enums with supervisor cards, so it is not called. SUB-001 replaces it.
+   * SUB-001 `GET /config/categories` (public). Server order, names and expert labels; icons, colours and
+   * the legacy enum come from src/config/prdCategories.ts. Never throws: demo builds, a failed request or
+   * an unreadable answer all keep the static PRD list. The old `GET /work/categories` is not called.
    */
   async getCategories(): Promise<Category[]> {
-    return FALLBACK_CATEGORIES;
+    if (env.demoMode) return FALLBACK_CATEGORIES;
+    try {
+      const res = await apiClient.get<unknown>('/config/categories', { auth: false, timeoutMs: 10_000 });
+      return mapCategoryCatalog(res) ?? FALLBACK_CATEGORIES;
+    } catch {
+      return FALLBACK_CATEGORIES;
+    }
   },
 
   /** Uploads one file. `input` is what POST /work/requests expects back, with the server's own fileUrl. */
@@ -178,11 +187,18 @@ export const workService = {
     return apiClient.post<ApiCancelResponse>(`/projects/${encodeURIComponent(projectId)}/cancel`, {});
   },
 
-  /** PAY-001. Order values are computed by the server; the body never carries an amount. */
-  async createPaymentIntent(projectId: string, body: ApiPaymentIntentBody, idempotencyKey: string): Promise<ApiPaymentIntentResponse> {
-    return apiClient.post<ApiPaymentIntentResponse>(`/projects/${encodeURIComponent(projectId)}/payment-intent`, body, {
-      headers: { 'Idempotency-Key': idempotencyKey },
-    });
+  /**
+   * PAY-001 / PAY-07. Order values are computed by the server; the body never carries an amount.
+   * Sends only `{ applyCredits, businessGstin? }` (anything else is a 400 on the backend) and maps the
+   * backend's flat answer to `{ razorpay, breakdown }`. Null when the answer cannot start a checkout.
+   */
+  async createPaymentIntent(projectId: string, body: ApiPaymentIntentBody, idempotencyKey: string): Promise<ApiPaymentIntentResponse | null> {
+    const res = await apiClient.post<unknown>(
+      `/projects/${encodeURIComponent(projectId)}/payment-intent`,
+      toPaymentIntentRequest(body),
+      { headers: { 'Idempotency-Key': idempotencyKey } },
+    );
+    return mapPaymentIntentResponse(res);
   },
 
   /** PAY-004 status poll. */
