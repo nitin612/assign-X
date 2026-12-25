@@ -1,13 +1,13 @@
-/* Work requests, PRD submission, drafts, and project lifecycle actions. */
+/* Work requests, PRD submission, guest drafts, and project lifecycle actions. */
 import type { Category, Project, ProjectAttachment } from '../types';
-import { ApiError, apiClient } from './apiClient';
+import { apiClient } from './apiClient';
 import { ATTACHMENT_LIMITS } from '../lib/attachments';
 import {
   FALLBACK_CATEGORIES,
   mapClientProject,
-  mapProject,
-  mapProjectAttachment,
+  mapDraftFile,
   mapProjectListItem,
+  mapUploadedProjectFile,
 } from './mappers';
 import { mapCategoryCatalog, mapPaymentIntentResponse, toPaymentIntentRequest } from './backendAdapters';
 import { env } from '../lib/env';
@@ -16,26 +16,26 @@ import type {
   ApiCancelResponse,
   ApiChangeRequestResponse,
   ApiClientProject,
+  ApiCreateProjectBody,
   ApiFlagReason,
   ApiFlagResponse,
   ApiInvoiceResponse,
   ApiPaymentIntentBody,
   ApiPaymentIntentResponse,
   ApiPaymentStatusResponse,
-  ApiProject,
   ApiProjectFiles,
   ApiProjectListFilter,
   ApiProjectListResponse,
-  ApiPromptTemplate,
   ApiRatingBody,
   ApiRevisionResponse,
   ApiSignedUrl,
-  ApiUploadedFile,
+  ApiTaskDraft,
+  ApiTaskDraftFile,
+  ApiTaskDraftPatchBody,
+  ApiTaskDraftStartBody,
+  ApiUpdateProjectBody,
+  ApiUploadedProjectFile,
   ApiViewerResponse,
-  ApiWorkCategory,
-  AttachmentInput,
-  CreateWorkRequestPayload,
-  UpdateDraftPayload,
 } from './types';
 
 export interface ProjectListPage {
@@ -48,42 +48,21 @@ export interface ProjectListPage {
   pageSize: number;
 }
 
-/** Set once `GET /projects/:id` answers "route missing", so later loads go straight to today's endpoint. */
-let prj003Missing = false;
-
-export interface PromptTemplate {
-  icon: string;
-  title: string;
-  category: string;
-  prompt: string;
-  details: string;
-}
-
-export interface QuickCreatePayload {
-  outcomeDescription: string;
-  category?: ApiWorkCategory;
-  timelineType?: 'asap' | 'deadline' | 'flexible';
-  deadlineDate?: string;
-}
-
 export const MAX_ATTACHMENT_BYTES = ATTACHMENT_LIMITS.maxFileBytes;
 
-export const workService = {
-  async getTemplates(): Promise<PromptTemplate[]> {
-    const res = await apiClient.get<ApiPromptTemplate[]>('/work/templates', { auth: false });
-    return (Array.isArray(res) ? res : []).map(({ icon, title, category, prompt, details }) => ({
-      icon,
-      title,
-      category,
-      prompt,
-      details,
-    }));
-  },
+function unwrapDraft(res: unknown): ApiTaskDraft {
+  if (res && typeof res === 'object' && 'draft' in res) {
+    const inner = (res as { draft: ApiTaskDraft | null }).draft;
+    if (inner && typeof inner === 'object') return inner;
+  }
+  return (res && typeof res === 'object' ? res : {}) as ApiTaskDraft;
+}
 
+export const workService = {
   /**
    * SUB-001 `GET /config/categories` (public). Server order, names and expert labels; icons, colours and
    * the legacy enum come from src/config/prdCategories.ts. Never throws: demo builds, a failed request or
-   * an unreadable answer all keep the static PRD list. The old `GET /work/categories` is not called.
+   * an unreadable answer all keep the static PRD list.
    */
   async getCategories(): Promise<Category[]> {
     if (env.demoMode) return FALLBACK_CATEGORIES;
@@ -95,58 +74,104 @@ export const workService = {
     }
   },
 
-  /** Uploads one file. `input` is what POST /work/requests expects back, with the server's own fileUrl. */
-  async uploadAttachment(file: File): Promise<{ attachment: ProjectAttachment; input: AttachmentInput }> {
-    const res = await apiClient.upload<ApiUploadedFile>('/work/attachments/upload', file);
+  /** Uploads one project file (`POST /projects/files`) and keeps the returned `id`. */
+  async uploadAttachment(file: File): Promise<{ id: string; attachment: ProjectAttachment }> {
+    const res = await apiClient.upload<ApiUploadedProjectFile>('/projects/files', file);
     return {
-      attachment: mapProjectAttachment(res),
-      input: { fileName: res.fileName, fileUrl: res.fileUrl, fileType: res.fileType, fileSize: res.fileSize },
+      id: res.id,
+      attachment: mapUploadedProjectFile(res, file),
     };
   },
 
-  async createWorkRequest(payload: CreateWorkRequestPayload, idempotencyKey?: string): Promise<Project> {
+  /** Creates a new task (`POST /projects`) and reads the answer with `mapClientProject`. */
+  async createWorkRequest(payload: ApiCreateProjectBody, idempotencyKey?: string): Promise<Project> {
     const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
-    return mapProject(await apiClient.post<ApiProject>('/work/requests', payload, { headers }));
+    return mapClientProject(await apiClient.post<ApiClientProject>('/projects', payload, { headers }));
   },
 
-  async quickCreate(payload: QuickCreatePayload, idempotencyKey?: string): Promise<Project> {
-    const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
-    const res = await apiClient.post<{ project: ApiProject }>('/work/requests/quick', payload, { headers });
-    return mapProject(res.project);
+  /** Edits an editable task (`PATCH /projects/:id`) with changed fields only. `409` means locked. */
+  async updateProject(projectId: string, payload: ApiUpdateProjectBody): Promise<Project> {
+    return mapClientProject(
+      await apiClient.patch<ApiClientProject>(`/projects/${encodeURIComponent(projectId)}`, payload),
+    );
   },
 
-  /** Today's `GET /work/requests/:idOrCode` (be work.controller.ts:143). */
-  async getWorkRequest(idOrCode: string): Promise<Project> {
-    return mapProject(await apiClient.get<ApiProject>(`/work/requests/${encodeURIComponent(idOrCode)}`));
-  },
-
-  /**
-   * Client project detail. PRJ-003 `GET /projects/:idOrCode` when the backend has it;
-   * until then the route is missing (404 "Cannot GET"), and today's `/work/requests/:id` is used.
-   */
+  /** Client project detail (`GET /projects/:idOrCode`). */
   async getProject(idOrCode: string): Promise<Project> {
-    if (!prj003Missing) {
-      try {
-        return mapClientProject(await apiClient.get<ApiClientProject>(`/projects/${encodeURIComponent(idOrCode)}`));
-      } catch (err) {
-        if (!(err instanceof ApiError && err.isNotConnected)) throw err;
-        prj003Missing = true;
-      }
-    }
-    return workService.getWorkRequest(idOrCode);
+    return mapClientProject(await apiClient.get<ApiClientProject>(`/projects/${encodeURIComponent(idOrCode)}`));
   },
 
-  async getDrafts(): Promise<Project[]> {
-    const res = await apiClient.get<ApiProject[]>('/work/drafts');
-    return (Array.isArray(res) ? res : []).map(mapProject);
+  /* ---------- Guest drafts (`/task-drafts`, recognised by `ax_draft` cookie) ---------- */
+
+  /** Loads the current guest draft (`GET /task-drafts/current`). Returns null when none exists. */
+  async getCurrentDraft(): Promise<ApiTaskDraft | null> {
+    const res = await apiClient.get<{ draft: ApiTaskDraft | null } | ApiTaskDraft | null>('/task-drafts/current', {
+      auth: false,
+    });
+    if (!res) return null;
+    if (typeof res === 'object' && 'draft' in res) return res.draft ?? null;
+    return res as ApiTaskDraft;
   },
 
-  async updateDraft(id: string, payload: UpdateDraftPayload): Promise<Project> {
-    return mapProject(await apiClient.put<ApiProject>(`/work/drafts/${encodeURIComponent(id)}`, payload));
+  /** Starts a guest draft on the first answer (`POST /task-drafts`). */
+  async startDraft(body: ApiTaskDraftStartBody): Promise<ApiTaskDraft> {
+    const res = await apiClient.post<{ draft?: ApiTaskDraft } | ApiTaskDraft>('/task-drafts', body, { auth: false });
+    return unwrapDraft(res);
   },
 
-  async deleteDraft(id: string): Promise<void> {
-    await apiClient.delete(`/work/drafts/${encodeURIComponent(id)}`);
+  /** Saves changed fields on the current guest draft (`PATCH /task-drafts/current`). */
+  async patchCurrentDraft(body: ApiTaskDraftPatchBody): Promise<ApiTaskDraft> {
+    const res = await apiClient.patch<{ draft?: ApiTaskDraft } | ApiTaskDraft>('/task-drafts/current', body, {
+      auth: false,
+    });
+    return unwrapDraft(res);
+  },
+
+  /** Uploads a file to the current guest draft (`POST /task-drafts/current/files`, field `file`). */
+  async uploadDraftFile(file: File): Promise<{ id: string; attachment: ProjectAttachment }> {
+    const res = await apiClient.upload<{ file?: ApiTaskDraftFile } & Partial<ApiTaskDraftFile>>(
+      '/task-drafts/current/files',
+      file,
+      { auth: false },
+    );
+    const raw: ApiTaskDraftFile =
+      res && typeof res === 'object' && res.file && typeof res.file === 'object'
+        ? res.file
+        : {
+            id: String(res?.id ?? ''),
+            fileName: res?.fileName ?? file.name,
+            mimeType: res?.mimeType ?? res?.fileType ?? file.type,
+            sizeBytes: res?.sizeBytes ?? res?.fileSize ?? file.size,
+            createdAt: res?.createdAt,
+          };
+    return { id: raw.id, attachment: mapDraftFile(raw, file) };
+  },
+
+  /** Gets a short-lived link for a guest draft file (`POST /task-drafts/current/files/:fileId/link`). */
+  async getDraftFileLink(fileId: string): Promise<ApiSignedUrl> {
+    return apiClient.post<ApiSignedUrl>(
+      `/task-drafts/current/files/${encodeURIComponent(fileId)}/link`,
+      {},
+      { auth: false },
+    );
+  },
+
+  /** Removes a file from the current guest draft (`DELETE /task-drafts/current/files/:fileId`). */
+  async deleteDraftFile(fileId: string): Promise<void> {
+    await apiClient.delete(`/task-drafts/current/files/${encodeURIComponent(fileId)}`, { auth: false });
+  },
+
+  /** Deletes the current guest draft when starting over (`DELETE /task-drafts/current`). */
+  async deleteCurrentDraft(): Promise<void> {
+    await apiClient.delete('/task-drafts/current', { auth: false });
+  },
+
+  /** Submits the guest draft after sign-up (`POST /task-drafts/current/submit`) with the access token. */
+  async submitCurrentDraft(timeZone: string, idempotencyKey?: string): Promise<Project> {
+    const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
+    return mapClientProject(
+      await apiClient.post<ApiClientProject>('/task-drafts/current/submit', { timeZone }, { headers }),
+    );
   },
 
   /* ---------- Client project lifecycle (ticket contracts; none of these exist at backend 546768d) ---------- */
@@ -182,9 +207,13 @@ export const workService = {
     };
   },
 
-  /** PRJ-004. The response is partial (`{ id, status, statusLabel, cancelledAt }`), so callers merge it. */
-  async cancelProject(projectId: string): Promise<ApiCancelResponse> {
-    return apiClient.post<ApiCancelResponse>(`/projects/${encodeURIComponent(projectId)}/cancel`, {});
+  /** PRJ-004. Optional cancel reason up to 500 characters. Returns partial project, so callers merge it. */
+  async cancelProject(projectId: string, reason?: string): Promise<ApiCancelResponse> {
+    const trimmed = reason?.trim().slice(0, 500);
+    return apiClient.post<ApiCancelResponse>(
+      `/projects/${encodeURIComponent(projectId)}/cancel`,
+      trimmed ? { reason: trimmed } : {},
+    );
   },
 
   /**

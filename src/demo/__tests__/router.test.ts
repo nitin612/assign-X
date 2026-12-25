@@ -71,11 +71,15 @@ describe('demo router: projects', () => {
 
   it('takes a new task from submission to quote, payment and work started', () => {
     const token = signIn();
-    const created = call('POST', '/work/requests', {
-      outcomeDescription: 'A two page brochure for a dental clinic.',
-      category: 'GRAPHIC_DESIGN',
-      title: 'Clinic brochure',
-      detailedDescription: 'A two page brochure.\n\nCategory: Design\n\nUrgency: Express',
+    const created = call('POST', '/projects', {
+      category: 'design',
+      description: 'A two page brochure for a dental clinic with pricing and services.',
+      answers: {},
+      timing: 'none',
+      urgency: 'express',
+      timeZone: 'Asia/Kolkata',
+      fileIds: [],
+      agreement: { accepted: true, termsVersion: 'v1', refundPolicyVersion: 'v1' },
     }, token);
     expect(created.status).toBe(201);
     const id = (created.body as { id: string }).id;
@@ -83,11 +87,18 @@ describe('demo router: projects', () => {
     const list = call('GET', '/projects?filter=in_progress', undefined, token).body as ApiProjectListResponse;
     expect(list.items.some((p) => p.id === id && p.status === 'awaiting_quote')).toBe(true);
 
+    // Editable while awaiting quote; sends changed fields only and locks once quote is ready
+    const patched = call('PATCH', `/projects/${id}`, { extraNotes: 'Use teal accents' }, token);
+    expect(patched.status).toBe(200);
+    expect((patched.body as ApiClientProject).brief?.extraNotes).toBe('Use teal accents');
+
     vi.advanceTimersByTime(DEMO_TIMINGS.quoteMs + 1000);
     let project = mapClientProject(call('GET', `/projects/${id}`, undefined, token).body as ApiClientProject);
     expect(project.prdStatus).toBe('awaiting_payment');
     expect(project.prdCategory).toBe('design');
     expect(project.quote?.price.currency).toBe('INR');
+
+    expect(call('PATCH', `/projects/${id}`, { extraNotes: 'Too late' }, token).status).toBe(409);
 
     const intent = call('POST', `/projects/${id}/payment-intent`, { applyCredits: false }, token);
     const orderId = (intent.body as { razorpay: { orderId: string } }).razorpay.orderId;
@@ -95,6 +106,18 @@ describe('demo router: projects', () => {
     expect((call('GET', `/projects/${id}/payment-status?orderId=${orderId}`, undefined, token).body as { status: string }).status).toBe('paid');
     project = mapClientProject(call('GET', `/projects/${id}`, undefined, token).body as ApiClientProject);
     expect(project.prdStatus).toBe('in_progress');
+  });
+
+  it('supports guest drafts lifecycle and submit', () => {
+    expect((call('GET', '/task-drafts/current').body as { draft: unknown }).draft).toBeNull();
+    const started = call('POST', '/task-drafts', { category: 'writing', description: 'Need a detailed blog post on AI workflows for founders.' });
+    expect(started.status).toBe(201);
+    const patched = call('PATCH', '/task-drafts/current', { urgency: 'urgent', timing: '24h' });
+    expect(patched.status).toBe(200);
+    const token = signIn();
+    const submitted = call('POST', '/task-drafts/current/submit', { timeZone: 'Asia/Kolkata' }, token);
+    expect(submitted.status).toBe(201);
+    expect((call('GET', '/task-drafts/current').body as { draft: unknown }).draft).toBeNull();
   });
 
   it('keeps chat sends idempotent and has the Coordinator reply', () => {

@@ -9,6 +9,7 @@ import type {
   ApiCreditsSummary,
   ApiNotification,
   ApiNotificationPreferences,
+  ApiTaskDraft,
   ApiTicket,
   ApiUser,
   PrdProjectStatus,
@@ -86,6 +87,10 @@ export interface DemoState {
   sessions: { id: string; userAgent: string; ip: string; createdAt: string; lastUsedAt: string }[];
   /** Files uploaded in this demo (names and sizes only; contents are never kept). */
   uploads: Record<string, { fileName: string; fileType: string; fileSize: number }>;
+  /** Current guest task draft (`ax_draft` cookie equivalent in demo mode). */
+  taskDraft?: ApiTaskDraft | null;
+  /** Seen idempotency keys mapped to project IDs so double-clicks create one task. */
+  idempotency?: Record<string, string>;
 }
 
 let memory: DemoState | null = null;

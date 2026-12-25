@@ -47,11 +47,9 @@ interface AppContextType {
 
   // Work
   categories: Category[];
-  /** Requests created or opened in this tab. There is no list endpoint yet. */
+  /** Requests created or opened in this tab. */
   recentProjects: Project[];
   rememberProject: (project: Project) => void;
-  drafts: Loadable<Project[]>;
-  reloadDrafts: () => Promise<void>;
 
   // Notifications
   notifications: Loadable<NotificationItem[]>;
@@ -140,7 +138,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [categories, setCategories] = useState<Category[]>(FALLBACK_CATEGORIES);
   const [recentProjects, setRecentProjects] = useState<Project[]>([]);
-  const [drafts, setDrafts] = useState<Loadable<Project[]>>(empty([]));
   const [notifications, setNotifications] = useState<Loadable<NotificationItem[]>>(empty([]));
   const [unreadCount, setUnreadCount] = useState(0);
   const [tickets, setTickets] = useState<Loadable<SupportTicket[]>>(empty([]));
@@ -154,7 +151,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const resetSessionData = useCallback(() => {
     setCurrentUserState(null);
     setRecentProjects([]);
-    setDrafts(empty([]));
     setNotifications(empty([]));
     setUnreadCount(0);
     setTickets(empty([]));
@@ -242,15 +238,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   /* ---------- Loaders ---------- */
 
-  const reloadDrafts = useCallback(async () => {
-    setDrafts((d) => ({ ...d, state: 'loading', error: undefined }));
-    try {
-      setDrafts({ data: await workService.getDrafts(), state: 'ready' });
-    } catch (err) {
-      setDrafts((d) => ({ ...d, state: 'error', error: errorMessage(err) }));
-    }
-  }, []);
-
   const reloadNotifications = useCallback(async () => {
     setNotifications((n) => ({ ...n, state: 'loading', error: undefined }));
     try {
@@ -279,7 +266,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       recentIdsLoaded.current = false;
       return;
     }
-    void reloadDrafts();
     void reloadNotifications();
     void reloadTickets();
 
@@ -298,7 +284,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
     }
-  }, [isLoggedIn, reloadDrafts, reloadNotifications, reloadTickets]);
+  }, [isLoggedIn, reloadNotifications, reloadTickets]);
 
   /* ---------- Projects seen in this tab ---------- */
 
@@ -366,8 +352,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       categories,
       recentProjects,
       rememberProject,
-      drafts,
-      reloadDrafts,
       notifications,
       unreadCount,
       reloadNotifications,
@@ -386,7 +370,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }),
     [
       authStatus, isLoggedIn, currentUser, pendingSignup, beginPendingSignup, cancelPendingSignup, completeSignIn, logoutUser, refreshUserProfile, categories,
-      recentProjects, rememberProject, drafts, reloadDrafts, notifications, unreadCount, reloadNotifications,
+      recentProjects, rememberProject, notifications, unreadCount, reloadNotifications,
       markNotificationAsRead, markAllNotificationsAsRead, tickets, reloadTickets, createTicket, searchQuery,
       mobileMenuOpen, sidebarCollapsed, setSidebarCollapsed, toggleSidebar,
     ],

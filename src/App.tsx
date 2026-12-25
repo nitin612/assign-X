@@ -31,6 +31,7 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ 
 const TasksPage = lazy(() => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
 const RequestSubmittedPage = lazy(() => import('./pages/RequestSubmittedPage').then((m) => ({ default: m.RequestSubmittedPage })));
 const ProjectDetailPage = lazy(() => import('./pages/project-detail/ProjectDetailPage').then((m) => ({ default: m.ProjectDetailPage })));
+const EditTaskPage = lazy(() => import('./pages/project-detail/EditTaskPage').then((m) => ({ default: m.EditTaskPage })));
 const CreditsPage = lazy(() => import('./pages/CreditsPage').then((m) => ({ default: m.CreditsPage })));
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
 const ProfileSettingsPage = lazy(() => import('./pages/ProfileSettingsPage').then((m) => ({ default: m.ProfileSettingsPage })));
@@ -175,6 +176,7 @@ const AppRouter: React.FC = () => {
         return <TasksPage />;
       case '/work':
         if (currentRoute.params.projectId) {
+          if (currentRoute.params.tab === 'edit') return <EditTaskPage />;
           return <ProjectDetailPage />;
         }
         // The full task list lives on /tasks; the dashboard is the overview.

@@ -203,8 +203,8 @@ export const authService = {
     if (segment) body.segment = segment;
     if (payload.businessName) body.businessName = payload.businessName;
     if (payload.acquisitionSource) body.acquisitionSource = payload.acquisitionSource;
-    // RegisterDto on main accepts both; without notOnWhatsapp the account starts opted in to WhatsApp.
-    if (payload.notOnWhatsapp) body.notOnWhatsapp = true;
+    // RegisterDto on main accepts both; send explicit boolean when collected by the form.
+    if (typeof payload.notOnWhatsapp === 'boolean') body.notOnWhatsapp = payload.notOnWhatsapp;
     if (payload.timezone) body.timezone = payload.timezone;
 
     try {

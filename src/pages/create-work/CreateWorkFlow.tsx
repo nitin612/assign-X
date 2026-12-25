@@ -3,15 +3,16 @@
  * Public from Step 1 through Step 4 (Review). Account creation and OTP happen at Steps 5-6 (skipped if signed in).
  * No client budget fields, no login wall upfront, dynamic per-category question sets from src/config/prdCategories.ts.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Select } from '../../components/common/Select';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Check,
   CheckCircle2,
+  ExternalLink,
   Loader2,
   Paperclip,
+  RotateCcw,
   UploadCloud,
   X,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import { PublicFooter } from '../../components/common/PublicFooter';
 import { CategoryIcon } from '../../components/common/CategoryIcon';
 import { OtpInput } from '../../components/common/OtpInput';
 import { ClientAccountFields, CrossSurfaceNotice } from '../../components/auth/ClientAccountFields';
+import { BriefQuestionFields } from '../../components/work/BriefQuestionFields';
 import {
   INITIAL_ACCOUNT_VALUES,
   toE164,
@@ -34,8 +36,6 @@ import {
   URGENCY_TIERS,
   getPrdCategory,
   resolvePrdCategorySlug,
-  toApiCategory,
-  type CategoryQuestionField,
   type DeadlineQuickOption,
   type PrdCategorySlug,
   type UrgencyTier,
@@ -49,10 +49,26 @@ import {
   type AnonymousDraftState,
 } from '../../lib/draftFlow';
 import { localToday } from '../../lib/dates';
+import { LEGAL_VERSIONS } from '../../lib/legal';
 import { usePrefersReducedMotion } from '../../lib/motion';
+import {
+  BRIEF_FIELD_CLS,
+  normalizeAnswersRecord,
+  parseApiValidationErrors,
+  validateBriefFields,
+} from '../../lib/projectForm';
 import { descriptionLengthBand, track } from '../../lib/analytics';
-import { authService, errorMessage, formatBytes, formatDate, workService, type AttachmentInput } from '../../services';
-import { BRIEF_CATEGORY_PREFIX } from '../../services/mappers';
+import {
+  authService,
+  errorMessage,
+  formatBytes,
+  formatDate,
+  mapDraftFile,
+  resolveSignedFileUrl,
+  workService,
+  type ApiTaskDraft,
+  type ApiTaskDraftPatchBody,
+} from '../../services';
 import type { ProjectAttachment } from '../../types';
 
 const RESEND_SECONDS = 60;
@@ -60,91 +76,74 @@ const MAX_OTP_ATTEMPTS = 5;
 const CROSS_SURFACE_MSG =
   'This email is already registered on our expert platform. Please use a different email, or contact support if you think this is a mistake.';
 
-const URL_RE = /^https?:\/\/[^\s.]+\.\S+$/i;
-
-function toLocalDateInput(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function computeDeadlineIso(option: DeadlineQuickOption, customDate?: string): string | undefined {
-  const now = new Date();
-  if (option === 'none') return undefined;
-  if (option === '24h') {
-    return toLocalDateInput(new Date(now.getTime() + 24 * 3600 * 1000));
-  }
-  if (option === '2_3_days') {
-    return toLocalDateInput(new Date(now.getTime() + 3 * 24 * 3600 * 1000));
-  }
-  if (option === '1_week') {
-    return toLocalDateInput(new Date(now.getTime() + 7 * 24 * 3600 * 1000));
-  }
-  return customDate || undefined;
-}
-
 function timelineLabel(option: DeadlineQuickOption, customDate?: string): string {
   if (option === 'custom' && customDate) return `By ${formatDate(customDate)}`;
   return DEADLINE_QUICK_OPTIONS.find((o) => o.value === option)?.label ?? 'No fixed deadline';
 }
 
-function buildDetailedBrief(
-  categorySlug: PrdCategorySlug,
-  description: string,
-  answers: Record<string, string | string[]>,
-  additionalNotes: string,
-  urgency: UrgencyTier,
-  deadlineOption: DeadlineQuickOption,
-  customDate?: string,
-): string {
-  const cat = getPrdCategory(categorySlug);
-  const lines: string[] = [description.trim()];
-  // The backend enum has no Research category yet (DM-001), so the PRD category is written into the brief
-  // and read back by mapProject. It also tells the Coordinator which category the client picked.
-  lines.push('', `${BRIEF_CATEGORY_PREFIX}${cat.label}`);
-  if (cat.questions.length > 0) {
-    const qaLines: string[] = [];
-    for (const q of cat.questions) {
-      const val = answers[q.key];
-      const text = Array.isArray(val) ? val.join(', ') : (val ?? '').trim();
-      if (text) qaLines.push(`${q.label}: ${text}`);
-      const linkKey = `${q.key}__link`;
-      const linkVal = typeof answers[linkKey] === 'string' ? (answers[linkKey] as string).trim() : '';
-      if (linkVal) qaLines.push(`${q.label} (link): ${linkVal}`);
-    }
-    if (qaLines.length) {
-      lines.push('', 'Category details:', ...qaLines);
-    }
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') {
+    const keys = Object.keys(v as Record<string, unknown>).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(',')}}`;
   }
-  lines.push('', `Urgency: ${URGENCY_TIERS.find((u) => u.value === urgency)?.label ?? urgency}`);
-  lines.push(`Target timing: ${timelineLabel(deadlineOption, customDate)}`);
-  if (additionalNotes.trim()) {
-    lines.push('', `Additional notes: ${additionalNotes.trim()}`);
-  }
-  return lines.join('\n');
+  return JSON.stringify(v);
 }
 
-function deriveTitle(description: string, categorySlug: PrdCategorySlug): string {
-  const firstSentence = description.trim().split(/[\n.!?]/)[0]?.trim() ?? '';
-  if (firstSentence.length >= 4 && firstSentence.length <= 80) return firstSentence;
-  if (firstSentence.length > 80) return `${firstSentence.slice(0, 77).trim()}...`;
-  return `${getPrdCategory(categorySlug).label} task`;
+interface SyncedDraftSnapshot {
+  category?: PrdCategorySlug;
+  description: string;
+  answers: Record<string, string | string[]>;
+  extraNotes: string;
+  timing: DeadlineQuickOption;
+  customDate?: string;
+  urgency: UrgencyTier;
+  termsAccepted: boolean;
+}
+
+function toSnapshot(d: Pick<AnonymousDraftState, 'category' | 'description' | 'categoryAnswers' | 'additionalNotes' | 'deadlineOption' | 'deadlineDate' | 'urgency' | 'termsAccepted'>): SyncedDraftSnapshot {
+  return {
+    category: d.category,
+    description: d.description.trim(),
+    answers: d.categoryAnswers,
+    extraNotes: d.additionalNotes.trim(),
+    timing: d.deadlineOption,
+    customDate: d.deadlineOption === 'custom' ? d.deadlineDate : undefined,
+    urgency: d.urgency,
+    termsAccepted: d.termsAccepted,
+  };
+}
+
+function diffDraftPatch(prev: SyncedDraftSnapshot | null, next: SyncedDraftSnapshot): ApiTaskDraftPatchBody {
+  const patch: ApiTaskDraftPatchBody = {};
+  if (next.category && next.category !== prev?.category) patch.category = next.category;
+  if (next.description !== (prev?.description ?? '')) patch.description = next.description;
+  if (stableJson(next.answers) !== stableJson(prev?.answers ?? {})) patch.answers = next.answers;
+  if (next.extraNotes !== (prev?.extraNotes ?? '')) patch.extraNotes = next.extraNotes;
+  if (next.timing !== (prev?.timing ?? 'none')) {
+    patch.timing = next.timing;
+    patch.customDate = next.timing === 'custom' ? (next.customDate ?? null) : null;
+  } else if (next.timing === 'custom' && next.customDate !== prev?.customDate) {
+    patch.customDate = next.customDate ?? null;
+  }
+  if (next.urgency !== (prev?.urgency ?? 'standard')) patch.urgency = next.urgency;
+  if (next.termsAccepted !== (prev?.termsAccepted ?? false)) {
+    patch.agreement = {
+      accepted: next.termsAccepted,
+      termsVersion: LEGAL_VERSIONS.terms,
+      refundPolicyVersion: LEGAL_VERSIONS.refund,
+    };
+  }
+  return patch;
 }
 
 interface LocalQueuedFile {
   id: string;
   file: File;
   attachment: ProjectAttachment;
-  uploadedInput?: AttachmentInput;
 }
 
-const fieldCls = (hasError?: boolean) =>
-  `w-full min-h-[44px] bg-stone-50 dark:bg-zinc-900/60 border rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden focus:ring-2 transition-colors ${
-    hasError
-      ? 'border-rose-500 focus:border-rose-500 focus:ring-rose-500/20'
-      : 'border-stone-300 dark:border-zinc-700 focus:border-[#EE6B50] focus:ring-[#EE6B50]/20'
-  }`;
-
-/** Question types that need a full row; the rest sit two to a row on wider screens. */
-const WIDE_QUESTION_TYPES = new Set<string>(['textarea', 'multi_select', 'text_with_upload', 'yes_upload', 'yes_upload_or_link']);
+const fieldCls = BRIEF_FIELD_CLS;
 
 export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false }) => {
   const { isLoggedIn, completeSignIn, rememberProject } = useApp();
@@ -157,6 +156,9 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
   const heroInitialPrompt = typeof routeState?.initialPrompt === 'string' ? routeState.initialPrompt : '';
   const shouldResume = currentRoute.query.resume === '1';
 
+  // Captured once at mount: guests use /task-drafts/*; signed-in clients go straight to /projects*.
+  const startedAsGuestRef = useRef(!isLoggedIn);
+
   const [draft, setDraft] = useState<AnonymousDraftState>(() => {
     const existing = loadAnonDraft();
     if (heroInitialPrompt.trim()) {
@@ -168,7 +170,6 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
       });
     }
     if (shouldResume && existing) {
-      // A signed-in client never sees the account steps, so a saved step 5 or 6 resumes at Review.
       return isLoggedIn && existing.currentStep > 4 ? { ...existing, currentStep: 4 } : existing;
     }
     if (preselectedSlug) {
@@ -181,8 +182,19 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
     return existing ?? createEmptyDraft();
   });
 
+  // Signed-in clients queue local files and upload to POST /projects/files on submit.
   const [queuedFiles, setQueuedFiles] = useState<LocalQueuedFile[]>([]);
+  // Guests upload immediately to POST /task-drafts/current/files so files survive across tab closes.
+  const [draftFiles, setDraftFiles] = useState<ProjectAttachment[]>([]);
+  const [hasServerDraft, setHasServerDraft] = useState(false);
+  const [draftLoading, setDraftLoading] = useState(() => startedAsGuestRef.current && !heroInitialPrompt.trim());
+  const [fileUploading, setFileUploading] = useState(false);
+  const [openingFileId, setOpeningFileId] = useState<string | null>(null);
+
   const [questionErrors, setQuestionErrors] = useState<Record<string, string>>({});
+  const [timingErrors, setTimingErrors] = useState<{ timing?: string; customDate?: string; urgency?: string }>({});
+  const [categoryError, setCategoryError] = useState<string | null>(null);
+  const [agreementError, setAgreementError] = useState<string | null>(null);
   const [stepError, setStepError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -198,12 +210,12 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
   const [signupToken, setSignupToken] = useState<string | undefined>(undefined);
   /**
    * True once the guest has verified their email in this flow. The account steps stay on screen after
-   * sign-in so a failed submit keeps its error and can be retried (AXN-04).
+   * sign-in so a failed submit keeps its error and can be retried.
    */
   const [verifiedInFlow, setVerifiedInFlow] = useState(false);
   const showAccountSteps = !isLoggedIn || verifiedInFlow;
 
-  // The hero prompt is read once at mount; drop it so a later render can never reset the draft (AXN-04).
+  // The hero prompt is read once at mount; drop it so a later render can never reset the draft.
   useEffect(() => {
     if (heroInitialPrompt) clearRouteState();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -211,10 +223,16 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const submitKeyRef = useRef<string | null>(null);
+  const submitInFlightRef = useRef(false);
   const startedAtRef = useRef<number | null>(null);
   const submittedRef = useRef(false);
   const latestDraftRef = useRef(draft);
-  const uploadedMapRef = useRef<Map<string, AttachmentInput>>(new Map());
+  /** Maps local queued file id -> fileId returned by POST /projects/files (signed-in flow only). */
+  const uploadedProjectIdsRef = useRef<Map<string, string>>(new Map());
+  /** Tracks whether a guest draft exists on the server and its last synced field snapshot. */
+  const hasServerDraftRef = useRef(false);
+  const syncedDraftRef = useRef<SyncedDraftSnapshot | null>(null);
+  const draftQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     latestDraftRef.current = draft;
@@ -235,7 +253,177 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
     };
   }, []);
 
-  // Persist local anonymous draft from step 1 onward
+  const enqueueDraftOp = useCallback((op: () => Promise<void>): Promise<void> => {
+    const next = draftQueueRef.current.then(op, op);
+    draftQueueRef.current = next;
+    return next;
+  }, []);
+
+  const hydrateFromServerDraft = useCallback((server: ApiTaskDraft, fallbackStep?: AnonymousDraftState['currentStep']) => {
+    const resolvedSlug = resolvePrdCategorySlug(server.category ?? undefined) ?? undefined;
+    const answers = normalizeAnswersRecord(server.answers);
+    const timing: DeadlineQuickOption = server.timing ?? 'none';
+    const urgency: UrgencyTier = server.urgency ?? 'standard';
+    const files = (server.files ?? server.attachments ?? []).map((f) => mapDraftFile(f));
+    const description = server.description ?? '';
+    const extraNotes = server.extraNotes ?? '';
+    const customDate = server.customDate ?? undefined;
+    const accepted = Boolean(server.agreement?.accepted);
+
+    setDraft((prev) => {
+      const nextStep = fallbackStep ?? (prev.currentStep > 1 ? prev.currentStep : resolvedSlug ? 2 : 1);
+      return {
+        ...prev,
+        currentStep: nextStep,
+        category: resolvedSlug ?? prev.category,
+        description,
+        categoryAnswers: answers,
+        additionalNotes: extraNotes,
+        deadlineOption: timing,
+        deadlineDate: customDate,
+        urgency,
+        termsAccepted: accepted,
+      };
+    });
+    setDraftFiles(files);
+    hasServerDraftRef.current = true;
+    setHasServerDraft(true);
+    syncedDraftRef.current = {
+      category: resolvedSlug,
+      description: description.trim(),
+      answers,
+      extraNotes: extraNotes.trim(),
+      timing,
+      customDate: timing === 'custom' ? customDate : undefined,
+      urgency,
+      termsAccepted: accepted,
+    };
+  }, []);
+
+  const ensureGuestDraft = useCallback(
+    async (seed?: { category?: PrdCategorySlug; description?: string }) => {
+      if (!startedAsGuestRef.current || verifiedInFlow || hasServerDraftRef.current) return;
+      const cur = latestDraftRef.current;
+      const category = seed?.category ?? cur.category;
+      const description = (seed?.description ?? cur.description).trim();
+      if (!category && !description) return;
+      await enqueueDraftOp(async () => {
+        if (hasServerDraftRef.current) return;
+        const created = await workService.startDraft({
+          ...(category ? { category } : {}),
+          ...(description ? { description } : {}),
+        });
+        hasServerDraftRef.current = true;
+        setHasServerDraft(true);
+        syncedDraftRef.current = {
+          category: resolvePrdCategorySlug(created.category ?? category ?? undefined) ?? category,
+          description: (created.description ?? description).trim(),
+          answers: normalizeAnswersRecord(created.answers),
+          extraNotes: (created.extraNotes ?? '').trim(),
+          timing: created.timing ?? 'none',
+          customDate: created.customDate ?? undefined,
+          urgency: created.urgency ?? 'standard',
+          termsAccepted: Boolean(created.agreement?.accepted),
+        };
+      });
+    },
+    [enqueueDraftOp, verifiedInFlow],
+  );
+
+  const syncGuestDraft = useCallback(
+    async (override?: Partial<AnonymousDraftState>) => {
+      if (!startedAsGuestRef.current) return;
+      const target = { ...latestDraftRef.current, ...override };
+      const snap = toSnapshot(target);
+      if (!hasServerDraftRef.current) {
+        if (!snap.category && !snap.description) return;
+        await ensureGuestDraft({ category: snap.category, description: snap.description });
+      }
+      await enqueueDraftOp(async () => {
+        const patch = diffDraftPatch(syncedDraftRef.current, snap);
+        if (Object.keys(patch).length === 0) return;
+        await workService.patchCurrentDraft(patch);
+        syncedDraftRef.current = snap;
+      }).catch(() => undefined);
+    },
+    [enqueueDraftOp, ensureGuestDraft],
+  );
+
+  // Guest mount: load GET /task-drafts/current (or start fresh from hero prompt).
+  useEffect(() => {
+    if (!startedAsGuestRef.current) return;
+    let cancelled = false;
+
+    if (heroInitialPrompt.trim()) {
+      void enqueueDraftOp(async () => {
+        await workService.deleteCurrentDraft().catch(() => undefined);
+        if (cancelled) return;
+        const created = await workService.startDraft({
+          description: heroInitialPrompt.trim(),
+          ...(preselectedSlug ? { category: preselectedSlug } : {}),
+        });
+        if (cancelled) return;
+        hasServerDraftRef.current = true;
+        setHasServerDraft(true);
+        syncedDraftRef.current = {
+          category: resolvePrdCategorySlug(created.category ?? preselectedSlug ?? undefined) ?? preselectedSlug ?? undefined,
+          description: heroInitialPrompt.trim(),
+          answers: {},
+          extraNotes: '',
+          timing: 'none',
+          urgency: 'standard',
+          termsAccepted: false,
+        };
+      }).catch(() => undefined);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    workService
+      .getCurrentDraft()
+      .then((serverDraft) => {
+        if (cancelled) return;
+        if (serverDraft && (serverDraft.category || serverDraft.description || (serverDraft.files?.length ?? 0) > 0 || (serverDraft.attachments?.length ?? 0) > 0)) {
+          hydrateFromServerDraft(serverDraft);
+        } else if (preselectedSlug) {
+          void ensureGuestDraft({ category: preselectedSlug });
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setDraftLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Debounced auto-save for guests while editing fields so closing the tab keeps progress.
+  useEffect(() => {
+    if (!startedAsGuestRef.current || verifiedInFlow || draftLoading) return;
+    if (!hasServerDraftRef.current && !draft.category && !draft.description.trim()) return;
+    const t = window.setTimeout(() => {
+      void syncGuestDraft();
+    }, 700);
+    return () => window.clearTimeout(t);
+  }, [
+    draft.category,
+    draft.description,
+    draft.categoryAnswers,
+    draft.additionalNotes,
+    draft.deadlineOption,
+    draft.deadlineDate,
+    draft.urgency,
+    draft.termsAccepted,
+    draftLoading,
+    syncGuestDraft,
+    verifiedInFlow,
+  ]);
+
+  // Persist local anonymous draft snapshot in sessionStorage as a tab backup.
   useEffect(() => {
     saveAnonDraft(draft);
   }, [draft]);
@@ -259,8 +447,49 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
     setDraft((prev) => ({ ...prev, ...patch }));
   };
 
+  const applyApiErrors = (err: unknown): boolean => {
+    const parsed = parseApiValidationErrors(err);
+    const hasFieldErrs =
+      Boolean(parsed.categoryError) ||
+      Object.keys(parsed.questionErrors).length > 0 ||
+      Object.keys(parsed.timingErrors).length > 0 ||
+      Boolean(parsed.agreementError);
+    if (!hasFieldErrs) return false;
+    setCategoryError(parsed.categoryError);
+    if (Object.keys(parsed.questionErrors).length > 0) setQuestionErrors(parsed.questionErrors);
+    if (Object.keys(parsed.timingErrors).length > 0) setTimingErrors(parsed.timingErrors);
+    setAgreementError(parsed.agreementError);
+    setStepError('Please fix the highlighted fields before continuing.');
+    if (parsed.targetStep && parsed.targetStep !== draft.currentStep) {
+      updateDraft({ currentStep: parsed.targetStep });
+    }
+    return true;
+  };
+
+  const handleStartOver = async () => {
+    if (busy || fileUploading) return;
+    setStepError(null);
+    setCategoryError(null);
+    setQuestionErrors({});
+    setTimingErrors({});
+    setAgreementError(null);
+    if (startedAsGuestRef.current && hasServerDraftRef.current) {
+      await enqueueDraftOp(() => workService.deleteCurrentDraft()).catch(() => undefined);
+    }
+    hasServerDraftRef.current = false;
+    setHasServerDraft(false);
+    syncedDraftRef.current = null;
+    submitKeyRef.current = null;
+    uploadedProjectIdsRef.current.clear();
+    setQueuedFiles([]);
+    setDraftFiles([]);
+    clearAnonDraft();
+    setDraft(createEmptyDraft());
+  };
+
   const handleCategorySelect = (slug: PrdCategorySlug) => {
     setStepError(null);
+    setCategoryError(null);
     setQuestionErrors({});
     const changed = draft.category && draft.category !== slug;
     track('category_selected', {
@@ -269,13 +498,18 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
     });
     track('submission_step_completed', { step: 1, category: slug });
 
+    const nextAnswers = changed ? {} : draft.categoryAnswers;
     setDraft((prev) => ({
       ...prev,
       category: slug,
       // FR-SU-011: changing category clears category-specific answers while preserving description, files, and timeline
-      categoryAnswers: changed ? {} : prev.categoryAnswers,
+      categoryAnswers: nextAnswers,
       currentStep: 2,
     }));
+
+    if (startedAsGuestRef.current && !verifiedInFlow) {
+      void syncGuestDraft({ category: slug, categoryAnswers: nextAnswers, currentStep: 2 });
+    }
   };
 
   const setAnswer = (key: string, value: string | string[]) => {
@@ -298,15 +532,40 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
   };
 
   const addFiles = async (incoming: File[]) => {
-    if (!incoming.length) return;
-    const existingCount = queuedFiles.length + draft.attachments.length;
-    const existingBytes =
-      queuedFiles.reduce((s, f) => s + f.file.size, 0) +
-      draft.attachments.reduce((s, a) => s + a.sizeBytes, 0);
+    if (!incoming.length || fileUploading) return;
+    const isGuestUpload = startedAsGuestRef.current && !verifiedInFlow;
+    const existingCount = isGuestUpload ? draftFiles.length : queuedFiles.length + draftFiles.length;
+    const existingBytes = isGuestUpload
+      ? draftFiles.reduce((s, a) => s + a.sizeBytes, 0)
+      : queuedFiles.reduce((s, f) => s + f.file.size, 0) + draftFiles.reduce((s, a) => s + a.sizeBytes, 0);
 
     const { accepted, error } = await validateAttachmentFiles(incoming, existingCount, existingBytes);
+    setQuestionErrors((prev) => {
+      const next = { ...prev };
+      if (error) next.files = error;
+      else delete next.files;
+      return next;
+    });
     setStepError(error);
     if (!accepted.length) return;
+
+    if (isGuestUpload) {
+      setFileUploading(true);
+      try {
+        await ensureGuestDraft({ category: draft.category, description: draft.description });
+        for (const file of accepted) {
+          const uploaded = await workService.uploadDraftFile(file);
+          setDraftFiles((prev) => [...prev, { ...uploaded.attachment, id: uploaded.id }]);
+        }
+      } catch (err) {
+        const msg = errorMessage(err, 'Could not upload one or more files. Please try again.');
+        setQuestionErrors((prev) => ({ ...prev, files: msg }));
+        setStepError(msg);
+      } finally {
+        setFileUploading(false);
+      }
+      return;
+    }
 
     const added: LocalQueuedFile[] = accepted.map((file, idx) => ({
       id: `local-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
@@ -323,53 +582,43 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
   };
 
   const removeQueuedFile = (id: string) => {
+    uploadedProjectIdsRef.current.delete(id);
     setQueuedFiles((prev) => prev.filter((f) => f.id !== id));
+    setQuestionErrors((prev) => {
+      if (!prev.files) return prev;
+      const next = { ...prev };
+      delete next.files;
+      return next;
+    });
     setStepError(null);
   };
 
+  const handleOpenDraftFile = async (fileId: string) => {
+    setOpeningFileId(fileId);
+    setStepError(null);
+    try {
+      const res = await workService.getDraftFileLink(fileId);
+      const url = resolveSignedFileUrl(res?.url);
+      if (!url) throw new Error('bad url');
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      setQuestionErrors((prev) => ({ ...prev, files: errorMessage(err, 'Could not open this file right now.') }));
+    } finally {
+      setOpeningFileId(null);
+    }
+  };
+
+  const handleRemoveDraftFile = async (fileId: string) => {
+    try {
+      await workService.deleteDraftFile(fileId);
+      setDraftFiles((prev) => prev.filter((f) => f.id !== fileId));
+    } catch (err) {
+      setQuestionErrors((prev) => ({ ...prev, files: errorMessage(err, 'Could not remove this file right now.') }));
+    }
+  };
+
   const validateStep2 = (): boolean => {
-    const errs: Record<string, string> = {};
-    const slug = draft.category ?? 'other';
-    const descLen = draft.description.trim().length;
-
-    if (slug === 'other') {
-      if (descLen < 50) {
-        errs.description = `Please share at least 50 characters so your Coordinator can quote accurately (${descLen}/50).`;
-      } else if (descLen > 3000) {
-        errs.description = 'Description cannot exceed 3000 characters.';
-      }
-    } else {
-      if (descLen < 30) {
-        errs.description = `Please write at least 30 characters describing what you need (${descLen}/30).`;
-      } else if (descLen > 3000) {
-        errs.description = 'Description cannot exceed 3000 characters.';
-      }
-    }
-
-    if (draft.additionalNotes.length > 1000) {
-      errs.additionalNotes = 'Additional notes cannot exceed 1000 characters.';
-    }
-
-    for (const q of activeCategory.questions) {
-      const val = draft.categoryAnswers[q.key];
-      const str = typeof val === 'string' ? val.trim() : '';
-      const arr = Array.isArray(val) ? val : [];
-
-      if (q.required) {
-        if (q.type === 'multi_select') {
-          if (arr.length === 0) errs[q.key] = `Select at least one option for "${q.label}".`;
-        } else if (!str) {
-          errs[q.key] = `Please answer "${q.label}".`;
-        }
-      }
-      if (q.type === 'url' && str && !URL_RE.test(str)) {
-        errs[q.key] = 'Enter a valid link starting with http:// or https://.';
-      }
-      if (q.type === 'number' && str && (!Number.isFinite(Number(str)) || Number(str) < (q.min ?? 1))) {
-        errs[q.key] = `Enter a number of at least ${q.min ?? 1}.`;
-      }
-    }
-
+    const errs = validateBriefFields(draft.category ?? 'other', draft.description, draft.categoryAnswers, draft.additionalNotes);
     setQuestionErrors(errs);
     if (Object.keys(errs).length > 0) {
       setStepError('Please fix the highlighted fields before continuing.');
@@ -383,108 +632,120 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
     if (!validateStep2()) return;
     track('submission_step_completed', { step: 2, category: draft.category });
     updateDraft({ currentStep: 3 });
+    if (startedAsGuestRef.current && !verifiedInFlow) void syncGuestDraft({ currentStep: 3 });
   };
 
   const goStep3Next = () => {
     if (draft.deadlineOption === 'custom' && !draft.deadlineDate) {
+      setTimingErrors({ customDate: 'Pick a target date or choose another timing option.' });
       setStepError('Pick a target date or choose another timing option.');
       return;
     }
+    setTimingErrors({});
     setStepError(null);
     track('urgency_selected', { tier: draft.urgency });
     track('submission_step_completed', { step: 3, category: draft.category });
     updateDraft({ currentStep: 4 });
+    if (startedAsGuestRef.current && !verifiedInFlow) void syncGuestDraft({ currentStep: 4 });
   };
 
   const submitProjectToBackend = async (): Promise<void> => {
-    const slug = draft.category ?? 'other';
-    const uploadedInputs: AttachmentInput[] = [];
+    if (submitInFlightRef.current) return;
+    submitInFlightRef.current = true;
+    try {
+      const slug = draft.category ?? 'other';
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-    for (const item of queuedFiles) {
-      const existing = uploadedMapRef.current.get(item.id);
-      if (existing) {
-        uploadedInputs.push(existing);
-      } else {
-        const res = await workService.uploadAttachment(item.file);
-        uploadedMapRef.current.set(item.id, res.input);
-        uploadedInputs.push(res.input);
+      if (!submitKeyRef.current) {
+        submitKeyRef.current =
+          typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `sub-${Date.now()}`;
       }
+
+      let project;
+      let totalAttached = 0;
+
+      // Guests with a server draft submit via POST /task-drafts/current/submit (never mixing draft file IDs into POST /projects).
+      if (startedAsGuestRef.current && hasServerDraftRef.current) {
+        await syncGuestDraft();
+        project = await workService.submitCurrentDraft(timeZone, submitKeyRef.current);
+        totalAttached = draftFiles.length;
+      } else {
+        const uploadedIds: string[] = [];
+        for (const item of queuedFiles) {
+          const existingId = uploadedProjectIdsRef.current.get(item.id);
+          if (existingId) {
+            uploadedIds.push(existingId);
+          } else {
+            const res = await workService.uploadAttachment(item.file);
+            uploadedProjectIdsRef.current.set(item.id, res.id);
+            uploadedIds.push(res.id);
+          }
+        }
+        totalAttached = uploadedIds.length;
+        project = await workService.createWorkRequest(
+          {
+            category: slug,
+            description: draft.description.trim(),
+            answers: draft.categoryAnswers,
+            extraNotes: draft.additionalNotes.trim() || undefined,
+            timing: draft.deadlineOption,
+            customDate: draft.deadlineOption === 'custom' ? draft.deadlineDate : undefined,
+            urgency: draft.urgency,
+            timeZone,
+            fileIds: uploadedIds,
+            agreement: {
+              accepted: draft.termsAccepted,
+              termsVersion: LEGAL_VERSIONS.terms,
+              refundPolicyVersion: LEGAL_VERSIONS.refund,
+            },
+          },
+          submitKeyRef.current,
+        );
+      }
+
+      track('task_submitted', {
+        category: slug,
+        urgency: draft.urgency,
+        attachment_count: totalAttached,
+        has_deadline: draft.deadlineOption !== 'none',
+        description_length_band: descriptionLengthBand(draft.description.trim().length),
+      });
+
+      submittedRef.current = true;
+      clearAnonDraft();
+      rememberProject(project);
+      navigate(`/work/${encodeURIComponent(project.id)}`);
+    } finally {
+      submitInFlightRef.current = false;
     }
-
-    if (!submitKeyRef.current) {
-      submitKeyRef.current =
-        typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `sub-${Date.now()}`;
-    }
-
-    const timelineType: 'asap' | 'deadline' | 'flexible' =
-      draft.deadlineOption === 'none'
-        ? 'flexible'
-        : draft.deadlineOption === '24h'
-          ? 'asap'
-          : 'deadline';
-
-    const deadlineDate = computeDeadlineIso(draft.deadlineOption, draft.deadlineDate);
-    const detailedDescription = buildDetailedBrief(
-      slug,
-      draft.description,
-      draft.categoryAnswers,
-      draft.additionalNotes,
-      draft.urgency,
-      draft.deadlineOption,
-      draft.deadlineDate,
-    );
-
-    const project = await workService.createWorkRequest(
-      {
-        outcomeDescription: draft.description.trim(),
-        category: toApiCategory(slug, draft.categoryAnswers),
-        title: deriveTitle(draft.description, slug),
-        detailedDescription,
-        additionalNotes: draft.additionalNotes.trim() || undefined,
-        attachments: uploadedInputs.length ? uploadedInputs : undefined,
-        timelineType,
-        deadlineDate,
-        // Urgency is written into detailedDescription above. CreateWorkRequestDto has no `urgency`
-        // field, and the backend rejects unknown fields (AXN-01). DM-001 / SUB-004 add it.
-        deadlineText: timelineLabel(draft.deadlineOption, draft.deadlineDate),
-      },
-      submitKeyRef.current,
-    );
-
-    track('task_submitted', {
-      category: slug,
-      urgency: draft.urgency,
-      attachment_count: uploadedInputs.length,
-      has_deadline: draft.deadlineOption !== 'none',
-      description_length_band: descriptionLengthBand(draft.description.trim().length),
-    });
-
-    submittedRef.current = true;
-    clearAnonDraft();
-    rememberProject(project);
-    navigate(`/work/${encodeURIComponent(project.id)}`);
   };
 
   const handleReviewContinue = async () => {
     if (!draft.termsAccepted) {
+      setAgreementError('Please agree to the Terms of Service and Refund Policy before continuing.');
       setStepError('Please agree to the Terms of Service and Refund Policy before continuing.');
       return;
     }
+    setAgreementError(null);
     setStepError(null);
     track('submission_step_completed', { step: 4, category: draft.category });
 
     if (isLoggedIn) {
+      if (busy) return;
       setBusy(true);
       try {
         await submitProjectToBackend();
       } catch (err) {
-        setStepError(errorMessage(err, 'Could not submit your task right now. Please try again.'));
+        if (!applyApiErrors(err)) {
+          setStepError(errorMessage(err, 'Could not submit your task right now. Please try again.'));
+        }
       } finally {
         setBusy(false);
       }
       return;
     }
 
+    await syncGuestDraft({ currentStep: 5 });
     updateDraft({ currentStep: 5 });
   };
 
@@ -627,7 +888,7 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
       if (/expert platform|doer|another surface/i.test(msg)) {
         setCrossSurfaceError(CROSS_SURFACE_MSG);
         track('signup_blocked', { reason: 'cross_surface' });
-      } else {
+      } else if (!applyApiErrors(err)) {
         setStepError(msg);
       }
     } finally {
@@ -643,7 +904,9 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
     try {
       await submitProjectToBackend();
     } catch (err) {
-      setStepError(errorMessage(err, 'Could not submit your task right now. Please try again.'));
+      if (!applyApiErrors(err)) {
+        setStepError(errorMessage(err, 'Could not submit your task right now. Please try again.'));
+      }
     } finally {
       setBusy(false);
     }
@@ -665,182 +928,7 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
     }
   };
 
-  const renderQuestionField = (q: CategoryQuestionField) => {
-    const val = draft.categoryAnswers[q.key];
-    const strVal = typeof val === 'string' ? val : '';
-    const arrVal = Array.isArray(val) ? val : [];
-    const err = questionErrors[q.key];
-    const errId = `q-${q.key}-err`;
-
-    return (
-      <div key={q.key} className={`space-y-1.5 ${WIDE_QUESTION_TYPES.has(q.type) ? 'md:col-span-2' : ''}`}>
-        <label htmlFor={`q-${q.key}`} className="block text-sm font-semibold text-slate-900 dark:text-white">
-          {q.label} {q.required && <span className="text-rose-600">*</span>}
-        </label>
-        {q.helpText && <p className="text-xs text-slate-500 dark:text-zinc-400">{q.helpText}</p>}
-
-        {q.type === 'select' && (
-          <Select
-            id={`q-${q.key}`}
-            value={strVal}
-            onChange={(v) => setAnswer(q.key, v)}
-            invalid={Boolean(err)}
-            aria-describedby={err ? errId : undefined}
-            placeholder="Select an option"
-            options={[{ value: '', label: 'Select an option' }, ...(q.options ?? []).map((opt) => ({ value: opt, label: opt }))]}
-          />
-        )}
-
-        {q.type === 'multi_select' && (
-          <div id={`q-${q.key}`} className="flex flex-wrap gap-2" role="group" aria-label={q.label}>
-            {(q.options ?? []).map((opt) => {
-              const selected = arrVal.includes(opt);
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => toggleMultiOption(q.key, opt)}
-                  aria-pressed={selected}
-                  className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium border transition-colors cursor-pointer ${
-                    selected
-                      ? 'bg-[#EE6B50] border-[#EE6B50] text-white'
-                      : 'bg-stone-50 dark:bg-zinc-900 border-stone-300 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 hover:border-slate-400'
-                  }`}
-                >
-                  {opt}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {(q.type === 'yes_no' || q.type === 'yes_no_unsure') && (
-          <div id={`q-${q.key}`} className="flex flex-wrap gap-2" role="group" aria-label={q.label}>
-            {(q.type === 'yes_no' ? ['Yes', 'No'] : ['Yes', 'No', 'Not sure']).map((opt) => {
-              const selected = strVal === opt;
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => setAnswer(q.key, opt)}
-                  aria-pressed={selected}
-                  className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium border transition-colors cursor-pointer ${
-                    selected
-                      ? 'bg-slate-900 dark:bg-white border-slate-900 dark:border-white text-white dark:text-slate-900'
-                      : 'bg-stone-50 dark:bg-zinc-900 border-stone-300 dark:border-zinc-700 text-slate-800 dark:text-zinc-200'
-                  }`}
-                >
-                  {opt}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {q.type === 'yes_upload' && (
-          <div className="space-y-2">
-            <div id={`q-${q.key}`} className="flex flex-wrap gap-2">
-              {['Yes', 'No'].map((opt) => (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => setAnswer(q.key, opt)}
-                  aria-pressed={strVal === opt}
-                  className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium border transition-colors cursor-pointer ${
-                    strVal === opt
-                      ? 'bg-slate-900 dark:bg-white border-slate-900 dark:border-white text-white dark:text-slate-900'
-                      : 'bg-stone-50 dark:bg-zinc-900 border-stone-300 dark:border-zinc-700 text-slate-800 dark:text-zinc-200'
-                  }`}
-                >
-                  {opt}
-                </button>
-              ))}
-            </div>
-            {strVal === 'Yes' && (
-              <p className="text-xs text-slate-600 dark:text-zinc-400">
-                Attach your file in the reference files box below.
-              </p>
-            )}
-          </div>
-        )}
-
-        {q.type === 'yes_upload_or_link' && (
-          <div className="space-y-2.5">
-            <div id={`q-${q.key}`} className="flex flex-wrap gap-2">
-              {(q.options ?? ['Yes', 'No, we need to source it']).map((opt) => (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => setAnswer(q.key, opt)}
-                  aria-pressed={strVal === opt}
-                  className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium border transition-colors cursor-pointer ${
-                    strVal === opt
-                      ? 'bg-slate-900 dark:bg-white border-slate-900 dark:border-white text-white dark:text-slate-900'
-                      : 'bg-stone-50 dark:bg-zinc-900 border-stone-300 dark:border-zinc-700 text-slate-800 dark:text-zinc-200'
-                  }`}
-                >
-                  {opt}
-                </button>
-              ))}
-            </div>
-            {strVal === 'Yes' && (
-              <input
-                type="url"
-                value={typeof draft.categoryAnswers[`${q.key}__link`] === 'string' ? (draft.categoryAnswers[`${q.key}__link`] as string) : ''}
-                onChange={(e) => setAnswer(`${q.key}__link`, e.target.value)}
-                placeholder="Paste a Drive/Dropbox link or attach files below"
-                className={fieldCls(false)}
-              />
-            )}
-          </div>
-        )}
-
-        {(q.type === 'text' || q.type === 'url' || q.type === 'number' || q.type === 'text_with_upload') && (
-          <>
-            <input
-              id={`q-${q.key}`}
-              type={q.type === 'number' ? 'number' : q.type === 'url' ? 'url' : 'text'}
-              min={q.min}
-              maxLength={q.maxLength}
-              value={strVal}
-              onChange={(e) => setAnswer(q.key, e.target.value)}
-              placeholder={q.placeholder}
-              aria-invalid={err ? 'true' : undefined}
-              aria-describedby={err ? errId : undefined}
-              className={fieldCls(Boolean(err))}
-            />
-            {q.type === 'text_with_upload' && (
-              <p className="text-xs text-slate-500 dark:text-zinc-400">
-                You can also attach reference files in the upload section below.
-              </p>
-            )}
-          </>
-        )}
-
-        {q.type === 'textarea' && (
-          <textarea
-            id={`q-${q.key}`}
-            rows={4}
-            maxLength={q.maxLength}
-            value={strVal}
-            onChange={(e) => setAnswer(q.key, e.target.value)}
-            placeholder={q.placeholder}
-            aria-invalid={err ? 'true' : undefined}
-            aria-describedby={err ? errId : undefined}
-            className={fieldCls(Boolean(err))}
-          />
-        )}
-
-        {err && (
-          <p id={errId} role="alert" aria-live="polite" className="text-xs text-rose-600 dark:text-rose-400">
-            {err}
-          </p>
-        )}
-      </div>
-    );
-  };
-
-  const totalFiles = queuedFiles.length + draft.attachments.length;
+  const totalFiles = draftFiles.length + queuedFiles.length;
 
   const content = (
     <div
@@ -856,9 +944,22 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
             Step {Math.min(draft.currentStep, visibleStepLabels.length)} of {visibleStepLabels.length}:{' '}
             {visibleStepLabels[Math.min(draft.currentStep, visibleStepLabels.length) - 1]}
           </span>
-          {showAccountSteps && !isLoggedIn && (
-            <span>No account needed until the final step</span>
-          )}
+          <div className="flex items-center gap-3">
+            {!verifiedInFlow && (hasServerDraft || Boolean(draft.category) || Boolean(draft.description.trim()) || totalFiles > 0) && (
+              <button
+                type="button"
+                disabled={busy || fileUploading}
+                onClick={() => void handleStartOver()}
+                className="inline-flex items-center gap-1 font-semibold text-slate-600 dark:text-zinc-300 hover:text-rose-600 dark:hover:text-rose-400 underline cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Start over</span>
+              </button>
+            )}
+            {showAccountSteps && !isLoggedIn && (
+              <span>No account needed until the final step</span>
+            )}
+          </div>
         </div>
         <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${visibleStepLabels.length}, minmax(0, 1fr))` }}>
           {visibleStepLabels.map((label, idx) => {
@@ -956,6 +1057,11 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
               );
             })}
           </div>
+          {categoryError && (
+            <p role="alert" className="text-xs text-rose-600 dark:text-rose-400 font-medium">
+              {categoryError}
+            </p>
+          )}
         </section>
       )}
 
@@ -1024,9 +1130,13 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
             </div>
 
             {/* Category-specific questions rendered from config */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-5">
-              {activeCategory.questions.map(renderQuestionField)}
-            </div>
+            <BriefQuestionFields
+              questions={activeCategory.questions}
+              answers={draft.categoryAnswers}
+              errors={questionErrors}
+              onSetAnswer={setAnswer}
+              onToggleMulti={toggleMultiOption}
+            />
 
             {/* Reference files (Max 8 files, 25 MB each, 100 MB total) */}
             <div>
@@ -1046,7 +1156,7 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
                 onDrop={(e) => {
                   e.preventDefault();
                   setIsDragging(false);
-                  addFiles(Array.from(e.dataTransfer.files));
+                  void addFiles(Array.from(e.dataTransfer.files));
                 }}
                 className={`border-2 border-dashed rounded-2xl p-5 text-center transition-colors ${
                   isDragging
@@ -1061,26 +1171,69 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
                   accept={ATTACHMENT_ACCEPT}
                   className="hidden"
                   onChange={(e) => {
-                    addFiles(Array.from(e.target.files ?? []));
+                    void addFiles(Array.from(e.target.files ?? []));
                     if (fileInputRef.current) fileInputRef.current.value = '';
                   }}
                 />
-                <UploadCloud className="w-6 h-6 mx-auto text-slate-400" />
+                {fileUploading ? (
+                  <Loader2 className="w-6 h-6 mx-auto text-[#EE6B50] animate-spin" />
+                ) : (
+                  <UploadCloud className="w-6 h-6 mx-auto text-slate-400" />
+                )}
                 <p className="mt-2 text-xs sm:text-sm text-slate-600 dark:text-zinc-300">
-                  Drag and drop files here, or{' '}
-                  <button
-                    type="button"
-                    disabled={totalFiles >= ATTACHMENT_LIMITS.maxFiles}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="font-semibold text-[#D95236] dark:text-[#FA795C] underline cursor-pointer disabled:opacity-50"
-                  >
-                    browse files
-                  </button>
+                  {fileUploading ? 'Uploading files...' : 'Drag and drop files here, or '}
+                  {!fileUploading && (
+                    <button
+                      type="button"
+                      disabled={totalFiles >= ATTACHMENT_LIMITS.maxFiles}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="font-semibold text-[#D95236] dark:text-[#FA795C] underline cursor-pointer disabled:opacity-50"
+                    >
+                      browse files
+                    </button>
+                  )}
                 </p>
               </div>
 
-              {queuedFiles.length > 0 && (
+              {questionErrors.files && (
+                <p role="alert" className="mt-2 text-xs text-rose-600 dark:text-rose-400">
+                  {questionErrors.files}
+                </p>
+              )}
+
+              {(draftFiles.length > 0 || queuedFiles.length > 0) && (
                 <ul className="mt-3 space-y-2">
+                  {draftFiles.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-stone-50 dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 text-xs sm:text-sm"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Paperclip className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="truncate font-medium text-slate-800 dark:text-zinc-200">{item.name}</span>
+                        {item.sizeBytes > 0 && <span className="text-slate-500 shrink-0">({formatBytes(item.sizeBytes)})</span>}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={openingFileId === item.id}
+                          onClick={() => void handleOpenDraftFile(item.id)}
+                          className="min-h-[36px] px-2 text-xs font-semibold text-slate-700 dark:text-zinc-300 hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          {openingFileId === item.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
+                          <span>Open</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${item.name}`}
+                          onClick={() => void handleRemoveDraftFile(item.id)}
+                          className="min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
                   {queuedFiles.map((item) => (
                     <li
                       key={item.id}
@@ -1173,7 +1326,10 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
                   <button
                     key={opt.value}
                     type="button"
-                    onClick={() => updateDraft({ deadlineOption: opt.value })}
+                    onClick={() => {
+                      updateDraft({ deadlineOption: opt.value });
+                      setTimingErrors((prev) => ({ ...prev, timing: undefined, customDate: undefined }));
+                    }}
                     aria-pressed={selected}
                     className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-medium border transition-colors cursor-pointer ${
                       selected
@@ -1186,6 +1342,11 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
                 );
               })}
             </div>
+            {timingErrors.timing && (
+              <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+                {timingErrors.timing}
+              </p>
+            )}
 
             {draft.deadlineOption === 'custom' && (
               <div className="pt-2 max-w-xs">
@@ -1197,9 +1358,17 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
                   type="date"
                   min={localToday()}
                   value={draft.deadlineDate ?? ''}
-                  onChange={(e) => updateDraft({ deadlineDate: e.target.value })}
-                  className={fieldCls(false)}
+                  onChange={(e) => {
+                    updateDraft({ deadlineDate: e.target.value });
+                    setTimingErrors((prev) => ({ ...prev, customDate: undefined }));
+                  }}
+                  className={fieldCls(Boolean(timingErrors.customDate))}
                 />
+                {timingErrors.customDate && (
+                  <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                    {timingErrors.customDate}
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -1213,7 +1382,10 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
                   <button
                     key={tier.value}
                     type="button"
-                    onClick={() => updateDraft({ urgency: tier.value })}
+                    onClick={() => {
+                      updateDraft({ urgency: tier.value });
+                      setTimingErrors((prev) => ({ ...prev, urgency: undefined }));
+                    }}
                     aria-pressed={selected}
                     className={`min-h-[44px] text-left p-4 rounded-2xl border transition-all cursor-pointer ${
                       selected
@@ -1230,6 +1402,11 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
                 );
               })}
             </div>
+            {timingErrors.urgency && (
+              <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+                {timingErrors.urgency}
+              </p>
+            )}
           </div>
 
           <div className="pt-4 border-t border-stone-200 dark:border-zinc-800 flex items-center justify-between gap-3">
@@ -1314,9 +1491,9 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
                   })}
                 </dl>
               )}
-              {queuedFiles.length > 0 && (
+              {(draftFiles.length > 0 || queuedFiles.length > 0) && (
                 <p className="mt-3 text-xs text-slate-600 dark:text-zinc-400">
-                  Attached files: {queuedFiles.map((f) => f.file.name).join(', ')}
+                  Attached files: {[...draftFiles.map((f) => f.name), ...queuedFiles.map((f) => f.file.name)].join(', ')}
                 </p>
               )}
               {draft.additionalNotes.trim() && (
@@ -1346,35 +1523,45 @@ export const CreateWorkFlow: React.FC<{ inApp?: boolean }> = ({ inApp = false })
             </div>
           </div>
 
-          <label className="flex items-start gap-3 p-3.5 rounded-xl border border-stone-200 dark:border-zinc-800 bg-stone-50/40 dark:bg-zinc-900/30 text-xs sm:text-sm text-slate-700 dark:text-zinc-300 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={draft.termsAccepted}
-              onChange={(e) => updateDraft({ termsAccepted: e.target.checked })}
-              className="mt-0.5 w-4 h-4 rounded accent-[#EE6B50]"
-            />
-            <span>
-              I agree to the{' '}
-              <a
-                href="/terms-of-service"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline font-semibold text-slate-950 dark:text-white"
-              >
-                Terms of Service
-              </a>{' '}
-              and{' '}
-              <a
-                href="/refund-policy"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline font-semibold text-slate-950 dark:text-white"
-              >
-                Refund Policy
-              </a>
-              .
-            </span>
-          </label>
+          <div>
+            <label className="flex items-start gap-3 p-3.5 rounded-xl border border-stone-200 dark:border-zinc-800 bg-stone-50/40 dark:bg-zinc-900/30 text-xs sm:text-sm text-slate-700 dark:text-zinc-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={draft.termsAccepted}
+                onChange={(e) => {
+                  updateDraft({ termsAccepted: e.target.checked });
+                  setAgreementError(null);
+                }}
+                className="mt-0.5 w-4 h-4 rounded accent-[#EE6B50]"
+              />
+              <span>
+                I agree to the{' '}
+                <a
+                  href="/terms-of-service"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline font-semibold text-slate-950 dark:text-white"
+                >
+                  Terms of Service
+                </a>{' '}
+                and{' '}
+                <a
+                  href="/refund-policy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline font-semibold text-slate-950 dark:text-white"
+                >
+                  Refund Policy
+                </a>
+                .
+              </span>
+            </label>
+            {agreementError && (
+              <p role="alert" className="mt-1.5 text-xs text-rose-600 dark:text-rose-400">
+                {agreementError}
+              </p>
+            )}
+          </div>
 
           <div className="pt-4 border-t border-stone-200 dark:border-zinc-800 flex items-center justify-between gap-3">
             <button

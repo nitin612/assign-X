@@ -42,10 +42,13 @@ import type {
   ApiProjectFile,
   ApiProjectListItem,
   ApiSession,
+  ApiTaskDraftFile,
   ApiTicket,
   ApiUploadedFile,
+  ApiUploadedProjectFile,
   ApiUser,
   PrdProjectStatus,
+  PrdTimingOption,
 } from './types';
 
 /* ---------------- Categories ---------------- */
@@ -370,7 +373,34 @@ export function mapProjectAttachment(raw: ApiProjectAttachment | ApiUploadedFile
   };
 }
 
-const TIMELINE: Record<string, Project['timelineType']> = { ASAP: 'asap', DEADLINE: 'deadline', FLEXIBLE: 'flexible' };
+export function mapUploadedProjectFile(raw: ApiUploadedProjectFile | ApiProjectFile, fallbackFile?: File): ProjectAttachment {
+  return {
+    id: raw.id,
+    name: ('fileName' in raw && raw.fileName) || fallbackFile?.name || 'file',
+    type: ('mimeType' in raw && raw.mimeType) || ('fileType' in raw && raw.fileType) || fallbackFile?.type || '',
+    sizeBytes: ('sizeBytes' in raw ? num(raw.sizeBytes) : undefined) ?? ('fileSize' in raw ? num(raw.fileSize) : undefined) ?? fallbackFile?.size ?? 0,
+    url: null,
+    uploadedAt: 'createdAt' in raw ? opt(raw.createdAt) : undefined,
+  };
+}
+
+export function mapDraftFile(raw: ApiTaskDraftFile, fallbackFile?: File): ProjectAttachment {
+  return {
+    id: raw.id,
+    name: raw.fileName || fallbackFile?.name || 'file',
+    type: raw.mimeType || raw.fileType || fallbackFile?.type || '',
+    sizeBytes: num(raw.sizeBytes) ?? num(raw.fileSize) ?? fallbackFile?.size ?? 0,
+    url: null,
+    uploadedAt: opt(raw.createdAt),
+  };
+}
+
+const TIMING_VALUES = new Set<PrdTimingOption>(['none', '24h', '2_3_days', '1_week', 'custom']);
+const toTiming = (raw: unknown): PrdTimingOption | undefined => {
+  if (typeof raw !== 'string') return undefined;
+  const v = raw.trim().toLowerCase() as PrdTimingOption;
+  return TIMING_VALUES.has(v) ? v : undefined;
+};
 
 function toUrgency(raw: unknown): UrgencyTier | undefined {
   const v = typeof raw === 'string' ? raw.toLowerCase() : '';
@@ -417,7 +447,7 @@ export function mapProject(raw: ApiProject): Project {
     preferredTech: opt(raw.preferredTech),
     additionalNotes: opt(raw.additionalNotes),
     urgency: toUrgency(raw.urgency),
-    timelineType: raw.timelineType ? TIMELINE[String(raw.timelineType).toUpperCase()] : undefined,
+    timelineType: raw.timelineType ? ({ ASAP: 'asap', DEADLINE: 'deadline', FLEXIBLE: 'flexible' } as Record<string, Project['timelineType']>)[String(raw.timelineType).toUpperCase()] : undefined,
     deadlineDate: raw.deadlineDate ? raw.deadlineDate.slice(0, 10) : raw.deadlineUtc ? raw.deadlineUtc.slice(0, 10) : undefined,
     deadlineUtc: opt(raw.deadlineUtc),
     deadlineText: opt(raw.deadlineText),
@@ -502,7 +532,9 @@ export function mapClientProject(raw: ApiClientProject): Project {
     referenceLinks: [],
     additionalNotes: opt(brief?.extraNotes),
     urgency: toUrgency(brief?.urgency),
-    deadlineDate: brief?.deadlineUtc ? brief.deadlineUtc.slice(0, 10) : undefined,
+    timing: toTiming(brief?.timing),
+    customDate: opt(brief?.customDate),
+    deadlineDate: opt(brief?.customDate)?.slice(0, 10) ?? (brief?.deadlineUtc ? brief.deadlineUtc.slice(0, 10) : undefined),
     deadlineUtc: opt(brief?.deadlineUtc),
     attachments: Array.isArray(brief?.attachments) ? brief.attachments.map(mapProjectFile) : [],
     quote:

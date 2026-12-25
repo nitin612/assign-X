@@ -316,6 +316,97 @@ export interface ApiPromptTemplate {
   budget?: number;
 }
 
+export type PrdTimingOption = 'none' | '24h' | '2_3_days' | '1_week' | 'custom';
+export type PrdUrgencyTier = 'standard' | 'express' | 'urgent';
+
+/** Returned by `POST /projects/files`. No `fileUrl` is returned; files open via `GET /projects/:id/files/:fileId`. */
+export interface ApiUploadedProjectFile {
+  id: string;
+  fileName?: string;
+  fileType?: string;
+  mimeType?: string;
+  fileSize?: number;
+  sizeBytes?: number;
+  createdAt?: string;
+}
+
+/** Body of `POST /projects` (PDF Section 1). Unknown fields such as `outcomeDescription` or `timelineType` are refused. */
+export interface ApiCreateProjectBody {
+  category: string;
+  description: string;
+  answers: Record<string, unknown>;
+  extraNotes?: string;
+  timing: PrdTimingOption;
+  customDate?: string;
+  urgency: PrdUrgencyTier;
+  timeZone: string;
+  fileIds: string[];
+  agreement: {
+    accepted: boolean;
+    termsVersion: string;
+    refundPolicyVersion: string;
+  };
+}
+
+/** Body of `PATCH /projects/:id`. Send only changed fields; `fileIds` is the full final list. */
+export type ApiUpdateProjectBody = Partial<Omit<ApiCreateProjectBody, 'agreement' | 'customDate'>> & {
+  customDate?: string | null;
+};
+
+/** Guest draft file (`POST /task-drafts/current/files`). Never pass these IDs to `POST /projects`. */
+export interface ApiTaskDraftFile {
+  id: string;
+  fileName: string;
+  mimeType?: string;
+  fileType?: string;
+  sizeBytes?: number;
+  fileSize?: number;
+  createdAt?: string;
+}
+
+/** Server draft returned by `/task-drafts/current` and `POST`/`PATCH` draft endpoints. */
+export interface ApiTaskDraft {
+  id?: string;
+  category?: string | null;
+  description?: string | null;
+  answers?: Record<string, unknown> | null;
+  extraNotes?: string | null;
+  timing?: PrdTimingOption | null;
+  customDate?: string | null;
+  urgency?: PrdUrgencyTier | null;
+  timeZone?: string | null;
+  files?: ApiTaskDraftFile[];
+  attachments?: ApiTaskDraftFile[];
+  agreement?: {
+    accepted?: boolean;
+    termsVersion?: string;
+    refundPolicyVersion?: string;
+  } | null;
+  updatedAt?: string;
+  expiresAt?: string;
+}
+
+export interface ApiTaskDraftStartBody {
+  category?: string;
+  description?: string;
+}
+
+export interface ApiTaskDraftPatchBody {
+  category?: string;
+  description?: string;
+  answers?: Record<string, unknown>;
+  extraNotes?: string;
+  timing?: PrdTimingOption;
+  customDate?: string | null;
+  urgency?: PrdUrgencyTier;
+  timeZone?: string;
+  agreement?: {
+    accepted: boolean;
+    termsVersion: string;
+    refundPolicyVersion: string;
+  };
+}
+
 export interface ApiUploadedFile {
   id: string;
   fileName: string;
@@ -562,6 +653,8 @@ export interface ApiClientProject {
     description: string;
     extraNotes?: string | null;
     answers?: { key: string; label: string; value: unknown }[];
+    timing?: PrdTimingOption | string | null;
+    customDate?: string | null;
     urgency?: 'STANDARD' | 'EXPRESS' | 'URGENT' | string | null;
     urgencyLabel?: string | null;
     deadlineUtc?: string | null;

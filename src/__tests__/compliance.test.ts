@@ -9,9 +9,10 @@ vi.hoisted(() => {
 });
 
 import { formatMoney, mapLoginEvent, mapProjectListItem, mapSession, toPrdStatus } from '../services/mappers';
-import { ApiError, toApiError, tokenStore } from '../services/apiClient';
+import { ApiError, resolveSignedFileUrl, toApiError, tokenStore } from '../services/apiClient';
 import { SIGNUP_UNAVAILABLE_COPY, authService, readIdentityCheck } from '../services/authService';
 import { workService } from '../services/workService';
+import { parseApiValidationErrors } from '../lib/projectForm';
 import { sanitizeViewerHtml } from '../lib/sanitizeHtml';
 import { validateAttachmentFiles, validateNewAttachments } from '../lib/attachments';
 import { notificationTarget } from '../lib/notificationTarget';
@@ -200,6 +201,7 @@ describe('Sign-in and sign-up (AXN-02, AXN-03, AXN-05)', () => {
       segment: 'business',
       businessName: 'Acme',
       acquisitionSource: 'Google',
+      notOnWhatsapp: true,
     });
     // be register.dto.ts: segment is the ClientSegment enum (INDIVIDUAL | BUSINESS | AGENCY | OTHER).
     expect(sentBody).toEqual({
@@ -210,6 +212,7 @@ describe('Sign-in and sign-up (AXN-02, AXN-03, AXN-05)', () => {
       segment: 'BUSINESS',
       businessName: 'Acme',
       acquisitionSource: 'Google',
+      notOnWhatsapp: true,
     });
   });
 
@@ -249,22 +252,185 @@ describe('Sign-in and sign-up (AXN-02, AXN-03, AXN-05)', () => {
   });
 });
 
-describe('Work request contract (AXN-01)', () => {
-  afterEach(() => vi.restoreAllMocks());
+describe('Work, Edit, Cancel, File Links, and Draft contracts', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    tokenStore.clear();
+  });
 
-  it('never sends urgency (CreateWorkRequestDto has no such field)', async () => {
-    let sentBody: Record<string, unknown> = {};
+  it('uploads project files to /projects/files and creates tasks at /projects with Idempotency-Key', async () => {
+    const calls: { url: string; headers?: Record<string, string>; body: unknown }[] = [];
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
-        sentBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-        return json({ id: 'p1', projectCode: 'AX-000001', title: 'T', category: 'OTHER', status: 'UNDER_REVIEW', createdAt: '2026-12-17T10:00:00Z', updatedAt: '2026-12-17T10:00:00Z' }, 201);
+      vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        const rawBody = init?.body;
+        const parsedBody = typeof rawBody === 'string' ? JSON.parse(rawBody) : rawBody;
+        calls.push({ url: String(url), headers: init?.headers as Record<string, string> | undefined, body: parsedBody });
+        if (String(url).endsWith('/projects/files')) {
+          return json({ id: 'file-1', fileName: 'brief.pdf', mimeType: 'application/pdf', sizeBytes: 1200 }, 201);
+        }
+        return json({
+          id: 'p1',
+          code: 'AX-000001',
+          title: 'Bakery landing page',
+          status: 'awaiting_quote',
+          category: { slug: 'it', name: 'IT & Software' },
+          brief: { description: 'I need a landing page for my bakery with ordering.', answers: {}, urgency: 'express' },
+          quote: null,
+          payment: null,
+          progress: null,
+          delivery: null,
+          completion: null,
+          cancellation: null,
+          allowedActions: ['edit', 'cancel'],
+          createdAt: '2026-12-25T10:00:00Z',
+          updatedAt: '2026-12-25T10:00:00Z',
+        }, 201);
       }),
     );
+
     tokenStore.set({ accessToken: 'a', refreshToken: 'r' });
-    await workService.createWorkRequest({ outcomeDescription: 'I need a landing page for my bakery', category: 'OTHER' });
-    expect(sentBody).not.toHaveProperty('urgency');
-    tokenStore.clear();
+    const up = await workService.uploadAttachment(new File(['hello'], 'brief.pdf', { type: 'application/pdf' }));
+    expect(up.id).toBe('file-1');
+    expect(calls[0]?.url).toMatch(/\/projects\/files$/);
+
+    const project = await workService.createWorkRequest(
+      {
+        category: 'it',
+        description: 'I need a landing page for my bakery with ordering.',
+        answers: { goal: 'Orders' },
+        timing: 'none',
+        urgency: 'express',
+        timeZone: 'Asia/Kolkata',
+        fileIds: [up.id],
+        agreement: { accepted: true, termsVersion: 'v1', refundPolicyVersion: 'v1' },
+      },
+      'idem-123',
+    );
+    expect(calls[1]?.url).toMatch(/\/projects$/);
+    expect(calls[1]?.headers?.['Idempotency-Key']).toBe('idem-123');
+    expect(calls[1]?.body).not.toHaveProperty('outcomeDescription');
+    expect(calls[1]?.body).not.toHaveProperty('timelineType');
+    expect(project.allowedActions).toEqual(['edit', 'cancel']);
+  });
+
+  it('sends PATCH /projects/:id, optional cancel reason, and resolves relative file paths with API_ORIGIN', async () => {
+    const calls: { url: string; method?: string; body?: unknown }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        calls.push({ url: String(url), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+        if (String(url).endsWith('/cancel')) {
+          return json({ id: 'p1', status: 'cancelled', cancelledAt: '2026-12-25T10:00:00Z' });
+        }
+        return json({
+          id: 'p1',
+          code: 'AX-000001',
+          title: 'Updated title',
+          status: 'awaiting_quote',
+          category: { slug: 'writing', name: 'Writing & Content' },
+          brief: { description: 'Updated description text that is long enough.', extraNotes: 'Note', timing: '24h', urgency: 'urgent' },
+          quote: null,
+          payment: null,
+          progress: null,
+          delivery: null,
+          completion: null,
+          cancellation: null,
+          allowedActions: ['edit', 'cancel'],
+          createdAt: '2026-12-25T10:00:00Z',
+          updatedAt: '2026-12-25T10:00:00Z',
+        });
+      }),
+    );
+
+    tokenStore.set({ accessToken: 'a', refreshToken: 'r' });
+    await workService.updateProject('p1', { extraNotes: 'Note', fileIds: ['f1', 'f2'] });
+    expect(calls[0]).toMatchObject({ method: 'PATCH', body: { extraNotes: 'Note', fileIds: ['f1', 'f2'] } });
+    expect(calls[0]?.url).toMatch(/\/projects\/p1$/);
+
+    await workService.cancelProject('p1', 'Changed plans');
+    expect(calls[1]).toMatchObject({ method: 'POST', body: { reason: 'Changed plans' } });
+
+    expect(resolveSignedFileUrl('/api/v1/projects/p1/files/f1/download?t=xyz')).toBe(
+      'https://api.example.test/api/v1/projects/p1/files/f1/download?t=xyz',
+    );
+  });
+
+  it('extracts 400 field errors from ApiError.body.errors into inline slots', () => {
+    const err = toApiError(400, errorBody(400, 'Validation failed', {
+      errors: [
+        { field: 'description', reason: 'At least 30 characters' },
+        { field: 'answers.wordCount', reason: 'Must be positive' },
+        { field: 'customDate', reason: 'Pick a future date' },
+      ],
+    }));
+    const parsed = parseApiValidationErrors(err);
+    expect(parsed.questionErrors.description).toBe('At least 30 characters');
+    expect(parsed.questionErrors.wordCount).toBe('Must be positive');
+    expect(parsed.timingErrors.customDate).toBe('Pick a future date');
+    expect(parsed.targetStep).toBe(2);
+  });
+
+  it('calls guest draft lifecycle routes and submits with access token', async () => {
+    const calls: { url: string; method?: string; auth?: string; body?: unknown }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        const headers = init?.headers as Record<string, string> | undefined;
+        calls.push({
+          url: String(url),
+          method: init?.method,
+          auth: headers?.Authorization,
+          body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+        });
+        if (String(url).endsWith('/task-drafts/current') && init?.method === 'GET') {
+          return json({ draft: null });
+        }
+        if (String(url).endsWith('/files')) {
+          return json({ id: 'df-1', fileName: 'notes.pdf', sizeBytes: 500 }, 201);
+        }
+        if (String(url).endsWith('/link')) {
+          return json({ url: '/api/v1/task-drafts/current/files/df-1/download?t=1', expiresAt: '2026-12-25T11:00:00Z' });
+        }
+        if (String(url).endsWith('/submit')) {
+          return json({
+            id: 'p-new',
+            code: 'AX-000999',
+            title: 'Draft task',
+            status: 'awaiting_quote',
+            category: { slug: 'design', name: 'Design' },
+            brief: { description: 'A brand identity brief submitted from guest draft.' },
+            quote: null,
+            payment: null,
+            progress: null,
+            delivery: null,
+            completion: null,
+            cancellation: null,
+            createdAt: '2026-12-25T10:00:00Z',
+            updatedAt: '2026-12-25T10:00:00Z',
+          }, 201);
+        }
+        return json({ draft: { id: 'drf-1', category: 'design' } });
+      }),
+    );
+
+    expect(await workService.getCurrentDraft()).toBeNull();
+    await workService.startDraft({ category: 'design' });
+    await workService.patchCurrentDraft({ urgency: 'urgent' });
+    const up = await workService.uploadDraftFile(new File(['x'], 'notes.pdf', { type: 'application/pdf' }));
+    expect(up.id).toBe('df-1');
+    const link = await workService.getDraftFileLink('df-1');
+    expect(resolveSignedFileUrl(link.url)).toBe('https://api.example.test/api/v1/task-drafts/current/files/df-1/download?t=1');
+    await workService.deleteDraftFile('df-1');
+    await workService.deleteCurrentDraft();
+
+    tokenStore.set({ accessToken: 'tok-guest-upgraded', refreshToken: 'r' });
+    const created = await workService.submitCurrentDraft('Asia/Kolkata', 'draft-sub-1');
+    expect(created.id).toBe('p-new');
+    const submitCall = calls.at(-1);
+    expect(submitCall?.url).toMatch(/\/task-drafts\/current\/submit$/);
+    expect(submitCall?.auth).toBe('Bearer tok-guest-upgraded');
+    expect(submitCall?.body).toEqual({ timeZone: 'Asia/Kolkata' });
   });
 });
 

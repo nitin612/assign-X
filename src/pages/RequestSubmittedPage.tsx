@@ -1,4 +1,4 @@
-/* Confirmation after sending a request. Loads the request by id from GET /work/requests/:id. */
+/* Confirmation after sending a request. Loads the request by id from GET /projects/:idOrCode. */
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigation } from '../context/NavigationContext';
 import { useApp } from '../context/AppContext';
@@ -34,7 +34,7 @@ export const RequestSubmittedPage: React.FC = () => {
   useEffect(() => {
     if (!requestId) return;
     let cancelled = false;
-    workService.getWorkRequest(requestId).then(
+    workService.getProject(requestId).then(
       (p) => {
         if (cancelled) return;
         setResult({ id: requestId, project: p });

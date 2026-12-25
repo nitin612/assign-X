@@ -2,19 +2,22 @@
  * Demo mode backend: answers the same routes, with the same JSON shapes, as the AssignX API
  * (src/services/types.ts), from the local demo state. Services and mappers run unchanged on top of it.
  */
-import { getPrdCategory, resolvePrdCategorySlug, fromApiCategory, URGENCY_TIERS, type PrdCategorySlug } from '../config/prdCategories';
+import { getPrdCategory, resolvePrdCategorySlug, URGENCY_TIERS, type PrdCategorySlug } from '../config/prdCategories';
 import { PRD_STATUS_LABEL } from '../services/mappers';
 import type {
   ApiChatMessage,
   ApiClientProject,
+  ApiCreateProjectBody,
   ApiNotification,
-  ApiProject,
   ApiProjectFile,
   ApiProjectListItem,
+  ApiTaskDraft,
+  ApiTaskDraftFile,
   ApiTicket,
+  ApiUpdateProjectBody,
   ApiUser,
-  CreateWorkRequestPayload,
   PrdProjectStatus,
+  PrdTimingOption,
 } from '../services/types';
 import { demoBus } from './bus';
 import { chatMessage, DEMO_EMAIL } from './seed';
@@ -115,7 +118,7 @@ function toFile(f: DemoFile, locked = false): ApiProjectFile {
 function allowedActions(p: DemoProject): string[] {
   switch (p.status) {
     case 'awaiting_quote':
-      return ['cancel', 'chat'];
+      return ['edit', 'cancel', 'chat'];
     case 'awaiting_payment':
       return ['pay', 'cancel', 'chat'];
     case 'in_progress':
@@ -150,6 +153,8 @@ export function toClientProject(state: DemoState, p: DemoProject): ApiClientProj
       description: p.description,
       extraNotes: p.extraNotes,
       answers: p.answers,
+      timing: p.deadlineUtc ? 'custom' : 'none',
+      customDate: p.deadlineUtc ? p.deadlineUtc.slice(0, 10) : null,
       urgency: p.urgency,
       urgencyLabel: URGENCY_TIERS.find((u) => u.value === p.urgency.toLowerCase())?.label ?? null,
       deadlineUtc: p.deadlineUtc,
@@ -199,48 +204,6 @@ export function toClientProject(state: DemoState, p: DemoProject): ApiClientProj
     revisions: { used: p.revisionsUsed, free: FREE_REVISIONS, remainingFree: Math.max(0, FREE_REVISIONS - p.revisionsUsed) },
     flags: { used: p.flagsUsed, max: MAX_FLAGS },
     hasUnread: p.hasUnread,
-    createdAt: p.createdAt,
-    updatedAt: p.updatedAt,
-  };
-}
-
-/** Today's `/work/requests` row shape. */
-export function toApiProject(p: DemoProject): ApiProject {
-  const cat = getPrdCategory(p.slug);
-  return {
-    id: p.id,
-    projectCode: p.code,
-    title: p.title,
-    category: cat.apiCategory,
-    prdCategory: p.slug,
-    status: p.status === 'draft' ? 'DRAFT' : p.status,
-    outcomeDescription: p.description,
-    detailedDescription: p.answers.map((a) => `${a.label}: ${Array.isArray(a.value) ? a.value.join(', ') : String(a.value)}`).join('\n') || null,
-    additionalNotes: p.extraNotes,
-    urgency: p.urgency.toLowerCase(),
-    timelineType: p.deadlineUtc ? 'DEADLINE' : 'FLEXIBLE',
-    deadlineUtc: p.deadlineUtc,
-    deadlineText: p.deadlineText,
-    quoteAmountMinor: p.quote?.amountMinor ?? null,
-    quoteCurrency: p.quote ? 'INR' : null,
-    quoteExpiresAt: p.quote?.expiresAt ?? null,
-    quoteNote: p.quote?.note ?? null,
-    deliveryDurationHours: p.quote?.hours ?? null,
-    creditsAppliedInr: p.creditsAppliedInrMinor ? p.creditsAppliedInrMinor / 100 : null,
-    invoiceNumber: p.invoiceNumber,
-    progressPercent: p.progress?.percent ?? null,
-    progressLabel: p.progress?.label ?? null,
-    progressUpdatedAt: p.progress?.updatedAt ?? null,
-    flagCount: p.flagsUsed,
-    revisionCount: p.revisionsUsed,
-    unreadCount: p.hasUnread ? 1 : 0,
-    paidAt: p.paidAt,
-    deliveredAt: p.deliveredAt,
-    approvedAt: p.approvedAt,
-    cancelledAt: p.cancelledAt,
-    cancellationReason: p.cancelReason,
-    refundStatus: p.refund?.status ?? null,
-    attachments: p.briefFiles.map((f) => ({ id: f.id, fileName: f.fileName, fileUrl: `/demo-files/${f.id}`, fileType: f.mimeType, fileSize: f.sizeBytes, createdAt: f.createdAt })),
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
   };
@@ -389,62 +352,71 @@ function scheduleReply(projectId: string) {
 
 /* ---------------- Create flow helpers ---------------- */
 
-function parseBrief(detailed: string): { slug: PrdCategorySlug | null; answers: DemoProject['answers']; urgency: DemoProject['urgency'] | null } {
-  const lines = detailed.split('\n');
-  let slug: PrdCategorySlug | null = null;
-  let urgency: DemoProject['urgency'] | null = null;
-  const answers: DemoProject['answers'] = [];
-  let inDetails = false;
-  for (const line of lines) {
-    if (line.startsWith('Category: ')) slug = resolvePrdCategorySlug(line.slice(10).trim());
-    else if (line.startsWith('Urgency: ')) {
-      const u = line.slice(9).trim().toUpperCase();
-      if (u === 'STANDARD' || u === 'EXPRESS' || u === 'URGENT') urgency = u;
-    } else if (line === 'Category details:') inDetails = true;
-    else if (!line.trim()) inDetails = false;
-    else if (inDetails) {
-      const idx = line.indexOf(': ');
-      if (idx > 0) answers.push({ key: `a${answers.length + 1}`, label: line.slice(0, idx), value: line.slice(idx + 2) });
-    }
-  }
-  return { slug, answers, urgency };
-}
-
 function nextCode(state: DemoState): string {
   const max = state.projects.reduce((m, p) => Math.max(m, Number(p.code.replace(/\D/g, '')) || 0), 1000);
   return `AXP-${max + 1}`;
 }
 
-function createProject(state: DemoState, payload: Partial<CreateWorkRequestPayload>, quick = false): DemoProject {
+function timingDeadlineUtc(timing?: PrdTimingOption | null, customDate?: string | null): string | null {
   const now = Date.now();
-  const detailed = str(payload.detailedDescription);
-  const parsed = parseBrief(detailed);
-  const slug = parsed.slug ?? fromApiCategory(str(payload.category) || 'OTHER');
+  if (timing === '24h') return iso(now + 24 * HOUR);
+  if (timing === '2_3_days') return iso(now + 3 * 24 * HOUR);
+  if (timing === '1_week') return iso(now + 7 * 24 * HOUR);
+  if (timing === 'custom' && str(customDate)) {
+    const d = str(customDate);
+    return iso(new Date(d.length === 10 ? `${d}T18:00:00` : d).getTime());
+  }
+  return null;
+}
+
+function toDemoAnswers(slug: PrdCategorySlug, raw: Record<string, unknown> | undefined | null): DemoProject['answers'] {
+  if (!raw || typeof raw !== 'object') return [];
   const cat = getPrdCategory(slug);
-  const description = str(payload.outcomeDescription);
-  const title = str(payload.title) || (description.split(/[\n.!?]/)[0] ?? '').slice(0, 80) || `${cat.label} task`;
-  const deadline = str(payload.deadlineDate);
+  return Object.entries(raw).map(([key, value]) => ({
+    key,
+    label: cat.questions.find((q) => q.key === key)?.label ?? key,
+    value,
+  }));
+}
+
+function createProject(state: DemoState, payload: Partial<ApiCreateProjectBody>, filesOverride?: DemoFile[]): DemoProject {
+  const now = Date.now();
+  const slug = resolvePrdCategorySlug(str(payload.category)) ?? 'other';
+  const cat = getPrdCategory(slug);
+  const description = str(payload.description);
+  const firstSentence = description.split(/[\n.!?]/)[0]?.trim() ?? '';
+  const title = firstSentence.length >= 4 ? firstSentence.slice(0, 80) : `${cat.label} task`;
+  const urgencyRaw = str(payload.urgency).toUpperCase();
+  const urgency: DemoProject['urgency'] =
+    urgencyRaw === 'URGENT' || urgencyRaw === 'EXPRESS' ? urgencyRaw : 'STANDARD';
+  const fileIds = Array.isArray(payload.fileIds) ? payload.fileIds : [];
+  const briefFiles: DemoFile[] =
+    filesOverride ??
+    fileIds.map((id) => {
+      const meta = state.uploads?.[id] ?? { fileName: 'attachment', fileType: 'application/octet-stream', fileSize: 0 };
+      return {
+        id,
+        fileName: meta.fileName,
+        sizeBytes: meta.fileSize,
+        mimeType: meta.fileType,
+        uploadedBy: 'you' as const,
+        createdAt: iso(now),
+      };
+    });
   const id = nextId(state, 'prj');
   const project: DemoProject = {
     id,
     code: nextCode(state),
     title,
     slug,
-    status: payload.isDraft ? 'draft' : 'awaiting_quote',
+    status: 'awaiting_quote',
     description,
-    answers: parsed.answers,
-    extraNotes: str(payload.additionalNotes) || null,
-    urgency: parsed.urgency ?? 'STANDARD',
-    deadlineUtc: deadline ? iso(new Date(deadline.length === 10 ? `${deadline}T18:00:00` : deadline).getTime()) : null,
-    deadlineText: str(payload.deadlineText) || null,
-    briefFiles: (Array.isArray(payload.attachments) ? payload.attachments : []).map((a) => ({
-      id: nextId(state, 'fil'),
-      fileName: a.fileName,
-      sizeBytes: a.fileSize,
-      mimeType: a.fileType,
-      uploadedBy: 'you' as const,
-      createdAt: iso(now),
-    })),
+    answers: toDemoAnswers(slug, payload.answers),
+    extraNotes: str(payload.extraNotes) || null,
+    urgency,
+    deadlineUtc: timingDeadlineUtc(payload.timing, payload.customDate),
+    deadlineText: payload.timing && payload.timing !== 'none' ? payload.timing : null,
+    briefFiles,
     quote: null,
     paidAt: null,
     amountPaidMinor: null,
@@ -465,12 +437,12 @@ function createProject(state: DemoState, payload: Partial<CreateWorkRequestPaylo
     hasUnread: false,
     expertLabel: cat.expertLabel,
     pendingOrder: null,
-    auto: payload.isDraft ? {} : { quoteAt: iso(now + DEMO_TIMINGS.quoteMs) },
+    auto: { quoteAt: iso(now + DEMO_TIMINGS.quoteMs) },
     createdAt: iso(now),
     updatedAt: iso(now),
   };
   state.projects.unshift(project);
-  if (!payload.isDraft) submitted(state, project, quick);
+  submitted(state, project, false);
   return project;
 }
 
@@ -591,7 +563,7 @@ route('POST', '/auth/register', ({ req, state }) => {
     firstName,
     lastName: rest.join(' ') || null,
     phoneE164: str(b.phoneE164) || null,
-    whatsappE164: str(b.phoneE164) || null,
+    whatsappE164: b.notOnWhatsapp ? null : str(b.phoneE164) || null,
     dateOfBirth: str(b.dateOfBirth) || null,
     segment: segment || 'INDIVIDUAL',
     businessName: str(b.businessName) || null,
@@ -729,58 +701,127 @@ route('POST', '/public/contact', ({ state }) => {
   return ok({ reference: `SUP-${String(100000 + state.seq).padStart(6, '0')}`, message: 'Thanks, we will reply by email.' }, 201);
 }, false);
 
-/* ----- Work requests ----- */
+/* ----- Guest drafts (/task-drafts) ----- */
 
-route('GET', '/work/templates', () =>
-  ok([
-    { icon: 'PenTool', title: 'Blog post', category: 'Writing & Content', prompt: 'A 1,200 word blog post about...', details: 'Topic, audience and tone' },
-    { icon: 'Palette', title: 'Logo design', category: 'Design', prompt: 'A logo for my business called...', details: 'Name, style and colours' },
-    { icon: 'Code', title: 'Landing page', category: 'IT & Software', prompt: 'A one page website for...', details: 'Sections and links' },
-  ]),
-false);
+route('GET', '/task-drafts/current', ({ state }) => ok({ draft: state.taskDraft ?? null }), false);
 
-route('POST', '/work/attachments/upload', ({ req, state }) => {
+route('POST', '/task-drafts', ({ req, state }) => {
+  const b = obj(req.body);
+  const now = iso();
+  state.taskDraft = {
+    id: nextId(state, 'drf'),
+    category: str(b.category) || null,
+    description: str(b.description) || null,
+    answers: {},
+    extraNotes: null,
+    timing: 'none',
+    customDate: null,
+    urgency: 'standard',
+    files: [],
+    agreement: null,
+    updatedAt: now,
+  };
+  return ok({ draft: state.taskDraft }, 201);
+}, false);
+
+route('PATCH', '/task-drafts/current', ({ req, state }) => {
+  if (!state.taskDraft) return fail(404, 'Draft not found');
+  const b = obj(req.body);
+  const d = state.taskDraft;
+  if ('category' in b) d.category = str(b.category) || null;
+  if ('description' in b) d.description = typeof b.description === 'string' ? b.description : null;
+  if ('answers' in b && b.answers && typeof b.answers === 'object') d.answers = b.answers as Record<string, unknown>;
+  if ('extraNotes' in b) d.extraNotes = typeof b.extraNotes === 'string' ? b.extraNotes : null;
+  if ('timing' in b && typeof b.timing === 'string') d.timing = b.timing as PrdTimingOption;
+  if ('customDate' in b) d.customDate = typeof b.customDate === 'string' ? b.customDate : null;
+  if ('urgency' in b && typeof b.urgency === 'string') d.urgency = b.urgency as ApiTaskDraft['urgency'];
+  if ('timeZone' in b) d.timeZone = str(b.timeZone) || null;
+  if ('agreement' in b && b.agreement && typeof b.agreement === 'object') d.agreement = b.agreement as ApiTaskDraft['agreement'];
+  d.updatedAt = iso();
+  return ok({ draft: d });
+}, false);
+
+route('POST', '/task-drafts/current/files', ({ req, state }) => {
+  if (!state.taskDraft) return fail(404, 'Draft not found');
   const up = uploadFromForm(state, req.body);
-  return ok({ id: up.id, fileName: up.fileName, fileUrl: `/demo-files/${up.id}`, fileType: up.fileType, fileSize: up.fileSize }, 201);
-});
+  const file: ApiTaskDraftFile = { id: up.id, fileName: up.fileName, mimeType: up.fileType, sizeBytes: up.fileSize, createdAt: iso() };
+  (state.taskDraft.files ??= []).push(file);
+  return ok(file, 201);
+}, false);
 
-route('POST', '/work/requests', ({ req, state }) => {
-  const b = obj(req.body) as Partial<CreateWorkRequestPayload>;
-  if (str(b.outcomeDescription).length < 10) return fail(400, 'outcomeDescription must be longer than or equal to 10 characters');
-  return ok(toApiProject(createProject(state, b)), 201);
-});
+route('POST', '/task-drafts/current/files/:fileId/link', ({ state, params }) => {
+  const exists = state.taskDraft?.files?.some((f) => f.id === params[0]);
+  if (!exists) return fail(404, 'Draft file not found');
+  return fail(422, 'Draft files are samples in demo mode and cannot be opened.');
+}, false);
 
-route('POST', '/work/requests/quick', ({ req, state }) => {
-  const b = obj(req.body) as Partial<CreateWorkRequestPayload>;
-  if (str(b.outcomeDescription).length < 10) return fail(400, 'outcomeDescription must be longer than or equal to 10 characters');
-  return ok({ project: toApiProject(createProject(state, b, true)) }, 201);
-});
+route('DELETE', '/task-drafts/current/files/:fileId', ({ state, params }) => {
+  if (!state.taskDraft) return fail(404, 'Draft not found');
+  state.taskDraft.files = (state.taskDraft.files ?? []).filter((f) => f.id !== params[0]);
+  return ok({ deleted: true });
+}, false);
 
-route('GET', '/work/requests/:id', withProject((_ctx, p) => ok(toApiProject(p))));
+route('DELETE', '/task-drafts/current', ({ state }) => {
+  state.taskDraft = null;
+  return ok({ deleted: true });
+}, false);
 
-route('GET', '/work/drafts', ({ state }) => ok(state.projects.filter((p) => p.status === 'draft').map(toApiProject)));
-
-route('PUT', '/work/drafts/:id', withProject(({ req, state }, p) => {
-  if (p.status !== 'draft') return fail(409, 'This task was already submitted');
-  const b = obj(req.body) as Partial<CreateWorkRequestPayload> & { submit?: boolean };
-  if (str(b.outcomeDescription)) p.description = str(b.outcomeDescription);
-  if (str(b.title)) p.title = str(b.title);
-  if (str(b.additionalNotes)) p.extraNotes = str(b.additionalNotes);
-  p.updatedAt = iso();
-  if (b.submit) {
-    p.status = 'awaiting_quote';
-    submitted(state, p, false);
+route('POST', '/task-drafts/current/submit', ({ req, state }) => {
+  if (!state.taskDraft) return fail(404, 'Draft not found');
+  const idem = req.headers['idempotency-key'];
+  if (idem && state.idempotency?.[idem]) {
+    const existing = findProject(state, state.idempotency[idem]);
+    if (existing) return ok(toClientProject(state, existing), 201);
   }
-  return ok(toApiProject(p));
-}));
-
-route('DELETE', '/work/drafts/:id', withProject(({ state }, p) => {
-  if (p.status !== 'draft') return fail(409, 'Only drafts can be deleted');
-  state.projects = state.projects.filter((x) => x.id !== p.id);
-  return ok({ message: 'Draft deleted' });
-}));
+  const d = state.taskDraft;
+  const now = Date.now();
+  const files: DemoFile[] = (d.files ?? []).map((f) => ({
+    id: nextId(state, 'fil'),
+    fileName: f.fileName,
+    sizeBytes: f.sizeBytes ?? 0,
+    mimeType: f.mimeType ?? 'application/octet-stream',
+    uploadedBy: 'you',
+    createdAt: f.createdAt ?? iso(now),
+  }));
+  const project = createProject(state, {
+    category: d.category ?? 'other',
+    description: d.description ?? '',
+    answers: (d.answers ?? {}) as Record<string, unknown>,
+    extraNotes: d.extraNotes ?? undefined,
+    timing: (d.timing ?? 'none') as PrdTimingOption,
+    customDate: d.customDate ?? undefined,
+    urgency: (d.urgency ?? 'standard') as ApiCreateProjectBody['urgency'],
+  }, files);
+  if (idem) (state.idempotency ??= {})[idem] = project.id;
+  state.taskDraft = null;
+  return ok(toClientProject(state, project), 201);
+});
 
 /* ----- Projects ----- */
+
+route('POST', '/projects/files', ({ req, state }) => {
+  const up = uploadFromForm(state, req.body);
+  return ok({ id: up.id, fileName: up.fileName, mimeType: up.fileType, sizeBytes: up.fileSize, createdAt: iso() }, 201);
+});
+
+route('POST', '/projects', ({ req, state }) => {
+  const b = obj(req.body) as Partial<ApiCreateProjectBody>;
+  const slug = resolvePrdCategorySlug(str(b.category)) ?? 'other';
+  const minLen = slug === 'other' ? 50 : 30;
+  if (str(b.description).length < minLen) {
+    return fail(400, 'Please fix the highlighted fields.', {
+      errors: [{ field: 'description', reason: `Please write at least ${minLen} characters.` }],
+    });
+  }
+  const idem = req.headers['idempotency-key'];
+  if (idem && state.idempotency?.[idem]) {
+    const existing = findProject(state, state.idempotency[idem]);
+    if (existing) return ok(toClientProject(state, existing), 201);
+  }
+  const project = createProject(state, b);
+  if (idem) (state.idempotency ??= {})[idem] = project.id;
+  return ok(toClientProject(state, project), 201);
+});
 
 route('GET', '/projects', ({ req, state }) => {
   const filter = req.query.get('filter') ?? 'all';
@@ -806,13 +847,58 @@ route('GET', '/projects', ({ req, state }) => {
 
 route('GET', '/projects/:id', withProject(({ state }, p) => ok(toClientProject(state, p))));
 
-route('POST', '/projects/:id/cancel', withProject(({ state }, p) => {
+route('PATCH', '/projects/:id', withProject(({ req, state }, p) => {
+  if (p.status !== 'awaiting_quote') {
+    return fail(409, 'This task can no longer be edited.', { code: 'PROJECT_LOCKED' });
+  }
+  const b = obj(req.body) as ApiUpdateProjectBody;
+  if ('category' in b && b.category) {
+    const nextSlug = resolvePrdCategorySlug(str(b.category));
+    if (nextSlug) {
+      p.slug = nextSlug;
+      p.expertLabel = getPrdCategory(nextSlug).expertLabel;
+    }
+  }
+  if ('description' in b && typeof b.description === 'string') {
+    p.description = b.description.trim();
+  }
+  if ('answers' in b && b.answers && typeof b.answers === 'object') {
+    p.answers = toDemoAnswers(p.slug, b.answers);
+  }
+  if ('extraNotes' in b) {
+    p.extraNotes = str(b.extraNotes) || null;
+  }
+  if ('timing' in b && b.timing) {
+    p.deadlineUtc = timingDeadlineUtc(b.timing, b.customDate);
+    p.deadlineText = b.timing !== 'none' ? b.timing : null;
+  } else if ('customDate' in b) {
+    p.deadlineUtc = timingDeadlineUtc('custom', b.customDate);
+  }
+  if ('urgency' in b && b.urgency) {
+    const u = str(b.urgency).toUpperCase();
+    if (u === 'STANDARD' || u === 'EXPRESS' || u === 'URGENT') p.urgency = u;
+  }
+  if ('fileIds' in b && Array.isArray(b.fileIds)) {
+    const byId = new Map(p.briefFiles.map((f) => [f.id, f]));
+    p.briefFiles = b.fileIds.map((id) => {
+      const prev = byId.get(id);
+      if (prev) return prev;
+      const meta = state.uploads?.[id] ?? { fileName: 'attachment', fileType: 'application/octet-stream', fileSize: 0 };
+      return { id, fileName: meta.fileName, sizeBytes: meta.fileSize, mimeType: meta.fileType, uploadedBy: 'you' as const, createdAt: iso() };
+    });
+  }
+  p.updatedAt = iso();
+  return ok(toClientProject(state, p));
+}));
+
+route('POST', '/projects/:id/cancel', withProject(({ req, state }, p) => {
   if (p.status !== 'awaiting_quote' && p.status !== 'awaiting_payment') {
     return fail(409, 'This project can no longer be cancelled here. Please contact support.', { code: 'NOT_CANCELLABLE' });
   }
+  const reason = str(obj(req.body).reason).slice(0, 500);
   p.status = 'cancelled';
   p.cancelledAt = iso();
-  p.cancelReason = 'Cancelled by you before payment';
+  p.cancelReason = reason || 'Cancelled by you before payment';
   p.updatedAt = iso();
   p.auto = {};
   postMessage(state, p, 'system', 'This project was cancelled before payment. Nothing was charged.');

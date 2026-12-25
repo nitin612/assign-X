@@ -8,7 +8,7 @@
 import React, { useEffect, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { Download, FileText, Loader2 } from 'lucide-react';
-import { ApiError, errorMessage, formatBytes, workService, type ApiProjectFile } from '../../services';
+import { ApiError, errorMessage, formatBytes, resolveSignedFileUrl, workService, type ApiProjectFile } from '../../services';
 import { NotAvailable, Skeleton } from '../../components/common/LoadStates';
 
 type Kind = 'snapshots' | 'delivered' | 'completed';
@@ -72,8 +72,9 @@ export const ProjectFilesPanel: React.FC<{ projectId: string; kind: Kind; icon?:
     setError(null);
     try {
       const res = await workService.getFileUrl(projectId, file.id);
-      if (typeof res?.url !== 'string' || !/^https:\/\//.test(res.url)) throw new Error('bad url');
-      window.open(res.url, '_blank', 'noopener,noreferrer');
+      const url = resolveSignedFileUrl(res?.url);
+      if (!url) throw new Error('bad url');
+      window.open(url, '_blank', 'noopener,noreferrer');
     } catch (err) {
       if (err instanceof ApiError && err.code === 'AWAITING_APPROVAL') {
         setError('Final files unlock when you approve the delivery.');

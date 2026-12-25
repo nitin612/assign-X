@@ -12,11 +12,13 @@ import {
   CheckCircle2,
   CreditCard,
   Download,
+  ExternalLink,
   FileText,
   Flag,
   Loader2,
   MessageSquare,
   Paperclip,
+  Pencil,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -35,6 +37,7 @@ import {
   formatDate,
   formatDateTime,
   formatMoney,
+  resolveSignedFileUrl,
   userService,
   workService,
   type ApiApproveResponse,
@@ -96,8 +99,11 @@ export const ProjectDetailPage: React.FC = () => {
   const [flagOpen, setFlagOpen] = useState(false);
 
   // Action states
+  const [cancelReason, setCancelReason] = useState('');
   const [cancelBusy, setCancelBusy] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [openingAttachmentId, setOpeningAttachmentId] = useState<string | null>(null);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
   const [flagReason, setFlagReason] = useState<ApiFlagReason>(FLAG_REASONS[0].slug);
   const [flagDetail, setFlagDetail] = useState('');
@@ -242,6 +248,7 @@ export const ProjectDetailPage: React.FC = () => {
   }
 
   const st = project.prdStatus;
+  const canEdit = Boolean(project.allowedActions?.includes('edit')) && payment.state === 'idle';
   // PRJ-003 `allowedActions` is the source of truth when present; before payment only otherwise (BR-009).
   const canSelfCancel =
     (st === 'awaiting_quote' || st === 'awaiting_payment') &&
@@ -258,17 +265,20 @@ export const ProjectDetailPage: React.FC = () => {
   const handleCancelProject = async () => {
     setCancelBusy(true);
     setCancelError(null);
+    const trimmedReason = cancelReason.trim().slice(0, 500);
     try {
-      const res = await workService.cancelProject(project.id);
+      const res = await workService.cancelProject(project.id, trimmedReason || undefined);
       // PRJ-004 returns a partial project; show it as cancelled now and refetch the rest.
       const updated: Project = {
         ...project,
         status: 'CANCELLED',
         prdStatus: 'cancelled',
         cancelledAt: res.cancelledAt ?? new Date().toISOString(),
+        cancellationReason: trimmedReason || project.cancellationReason,
       };
       setResult({ id: project.id, project: updated });
       rememberProject(updated);
+      setCancelReason('');
       setCancelOpen(false);
       void refresh();
     } catch (err) {
@@ -405,12 +415,23 @@ export const ProjectDetailPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => navigate(`/work/${encodeURIComponent(project.id)}/edit`)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-transparent text-xs font-semibold text-slate-800 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit task</span>
+              </button>
+            )}
             {/* Cancel: ONLY rendered in markup before payment (BR-009, AC-11) */}
             {canSelfCancel && (
               <button
                 type="button"
                 onClick={() => {
                   setCancelError(null);
+                  setCancelReason('');
                   setCancelOpen(true);
                 }}
                 className="min-h-[40px] px-4 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-white dark:bg-transparent text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
@@ -883,24 +904,42 @@ export const ProjectDetailPage: React.FC = () => {
                 <p className="text-xs font-semibold text-slate-700 dark:text-zinc-300">Attachments</p>
                 <ul className="space-y-1">
                   {project.attachments.map((att) => (
-                    <li key={att.id} className="flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-400">
-                      <Paperclip className="w-3.5 h-3.5 shrink-0" />
-                      {att.url ? (
-                        <a
-                          href={att.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="underline hover:text-slate-950 dark:hover:text-white truncate"
-                        >
-                          {att.name}
-                        </a>
-                      ) : (
+                    <li key={att.id} className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-zinc-400">
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Paperclip className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">{att.name}</span>
-                      )}
-                      <span className="shrink-0">({formatBytes(att.sizeBytes)})</span>
+                        {att.sizeBytes > 0 && <span className="shrink-0">({formatBytes(att.sizeBytes)})</span>}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={openingAttachmentId === att.id}
+                        onClick={async () => {
+                          setOpeningAttachmentId(att.id);
+                          setAttachmentError(null);
+                          try {
+                            const res = await workService.getFileUrl(project.id, att.id);
+                            const url = resolveSignedFileUrl(res?.url) ?? resolveSignedFileUrl(att.url);
+                            if (!url) throw new Error('bad url');
+                            window.open(url, '_blank', 'noopener,noreferrer');
+                          } catch (err) {
+                            setAttachmentError(errorMessage(err, 'Could not open this file right now.'));
+                          } finally {
+                            setOpeningAttachmentId(null);
+                          }
+                        }}
+                        className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-800 inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
+                      >
+                        {openingAttachmentId === att.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <ExternalLink className="w-3 h-3" />}
+                        <span>Open</span>
+                      </button>
                     </li>
                   ))}
                 </ul>
+                {attachmentError && (
+                  <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+                    {attachmentError}
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -1013,6 +1052,23 @@ export const ProjectDetailPage: React.FC = () => {
           <p className="mt-1.5 text-sm text-slate-600 dark:text-zinc-300">
             No payment has been made. Cancelling closes this task immediately.
           </p>
+          <div className="mt-4">
+            <label htmlFor="cancel-reason" className="block text-xs font-semibold text-slate-800 dark:text-zinc-200 mb-1.5">
+              Reason (optional)
+            </label>
+            <textarea
+              id="cancel-reason"
+              rows={3}
+              maxLength={500}
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="Tell us why you are cancelling (up to 500 characters)..."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-sm text-slate-900 dark:text-white"
+            />
+            <p className="mt-1 text-right text-[11px] text-slate-500 dark:text-zinc-400">
+              {cancelReason.length} / 500
+            </p>
+          </div>
           {cancelError && (
             <p role="alert" className="mt-3 text-xs text-rose-600 dark:text-rose-400">
               {cancelError}

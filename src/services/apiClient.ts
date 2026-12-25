@@ -25,6 +25,11 @@ export type ApiErrorKind =
   | 'unavailable'
   | 'http';
 
+export interface ApiFieldError {
+  field: string;
+  reason: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly kind: ApiErrorKind;
@@ -33,7 +38,9 @@ export class ApiError extends Error {
   readonly retryAfterSeconds?: number;
   /** Machine code from the error body, e.g. "REVISIONS_EXHAUSTED" (ticket error contract, FND-012). */
   readonly code?: string;
-  /** The raw error body, for ticket fields such as `supportUrl` or `projects`. */
+  /** Field-level validation errors (`400: { errors: [{ field, reason }] }`). */
+  readonly fieldErrors: ApiFieldError[];
+  /** The raw error body, for ticket fields such as `supportUrl`, `projects`, or `errors`. */
   readonly body?: Record<string, unknown>;
 
   constructor(
@@ -48,6 +55,7 @@ export class ApiError extends Error {
     this.name = 'ApiError';
     this.status = status;
     this.kind = kind;
+    this.fieldErrors = parseFieldErrors(body);
     this.messages = messages.length ? messages : [message];
     this.retryAfterSeconds = retryAfterSeconds;
     this.body = body;
@@ -57,6 +65,37 @@ export class ApiError extends Error {
   /** The route does not exist on the server yet (a missing feature, not a missing record). */
   get isNotConnected(): boolean {
     return this.kind === 'not_connected';
+  }
+}
+
+function parseFieldErrors(body?: Record<string, unknown>): ApiFieldError[] {
+  const raw = body?.errors;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry) => {
+    if (!entry || typeof entry !== 'object') return [];
+    const { field, reason } = entry as Record<string, unknown>;
+    if (typeof field !== 'string' || !field.trim() || typeof reason !== 'string' || !reason.trim()) return [];
+    return [{ field: field.trim(), reason: reason.trim() }];
+  });
+}
+
+/**
+ * Resolves a backend file path (e.g. `/api/v1/projects/...` or relative path) against `API_ORIGIN`,
+ * while allowing full `https://` signed URLs directly. Rejects non-HTTP(S) schemes.
+ */
+export function resolveSignedFileUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const base = API_ORIGIN || (typeof window !== 'undefined' ? window.location.origin : '');
+    if (!base && !/^https:\/\//i.test(trimmed)) return null;
+    const resolved = new URL(trimmed, base ? `${base}/` : undefined);
+    if (resolved.protocol === 'https:') return resolved.href;
+    if (resolved.protocol === 'http:' && API_ORIGIN && resolved.origin === API_ORIGIN) return resolved.href;
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -102,9 +141,10 @@ export function toApiError(status: number, body: unknown, retryAfterSeconds?: nu
         ? [body.message]
         : []
     : [];
-  const messages = raw.map(tidy).filter(Boolean);
-  const joined = messages.join('. ');
   const obj = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : undefined;
+  const fieldReasons = parseFieldErrors(obj).map((e) => e.reason);
+  const messages = (raw.length ? raw.map(tidy) : fieldReasons.map(tidy)).filter(Boolean);
+  const joined = messages.join('. ');
 
   if (status === 404 && raw.some((m) => /^Cannot (GET|POST|PUT|PATCH|DELETE) /.test(m))) {
     return new ApiError(COPY.notConnected, 404, 'not_connected');

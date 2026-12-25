@@ -68,6 +68,8 @@ export interface Project {
   preferredTech?: string;
   additionalNotes?: string;
   urgency?: UrgencyTier;
+  timing?: 'none' | '24h' | '2_3_days' | '1_week' | 'custom';
+  customDate?: string;
   timelineType?: 'asap' | 'deadline' | 'flexible';
   deadlineDate?: string;
   deadlineUtc?: string;
