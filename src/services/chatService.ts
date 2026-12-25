@@ -2,7 +2,7 @@
 import type { ChatAttachment, ChatMessage } from '../types';
 import { apiClient } from './apiClient';
 import { mapChatMessage } from './mappers';
-import type { ApiChatAttachment, ApiChatMessage, ApiChatMeta, ApiMessagePage } from './types';
+import type { ApiChatAttachment, ApiChatBlockedReason, ApiChatInbox, ApiChatMessage, ApiChatMeta, ApiMessagePage } from './types';
 
 import { ATTACHMENT_LIMITS } from '../lib/attachments';
 
@@ -20,6 +20,14 @@ export interface ChatMeta {
   title: string;
   canSend: boolean;
   readOnly: boolean;
+  /** Why sending is off; null when the client can send */
+  blockedReason: ApiChatBlockedReason | null;
+}
+
+/** Unread messages per project, for the dashboard dots */
+export interface ChatInbox {
+  unreadByProject: Record<string, number>;
+  totalUnread: number;
 }
 
 export interface MessagePage {
@@ -46,6 +54,7 @@ export const chatService = {
       title: res.title,
       readOnly: res.readOnly,
       canSend: Boolean(res.channels?.client?.canSend) && !res.readOnly,
+      blockedReason: res.channels?.client?.blockedReason ?? (res.readOnly ? 'read_only' : null),
     };
   },
 
@@ -72,6 +81,22 @@ export const chatService = {
   async uploadAttachment(projectId: string, file: File): Promise<ChatAttachment> {
     const res = await apiClient.upload<ApiChatAttachment>(`${base(projectId)}/chat/attachments`, file);
     return { id: res.id, name: res.fileName, type: res.fileType, sizeBytes: res.fileSize };
+  },
+
+  /** Unread counts for every project the client can chat in. */
+  async getInbox(): Promise<ChatInbox> {
+    const res = await apiClient.get<ApiChatInbox>('/chat/inbox');
+    const unreadByProject: Record<string, number> = {};
+    for (const item of res.items ?? []) {
+      if (item.channel !== 'client') continue;
+      unreadByProject[item.projectId] = item.unreadCount ?? 0;
+    }
+    return { unreadByProject, totalUnread: Object.values(unreadByProject).reduce((n, c) => n + c, 0) };
+  },
+
+  /** Moves the private read marker forward. Nobody else is told. */
+  async markRead(projectId: string, lastReadMessageId: string): Promise<void> {
+    await apiClient.post(`${base(projectId)}/chat/read`, { channel: 'client', lastReadMessageId });
   },
 
   /** Authenticated download; returns a Blob the caller can save. */

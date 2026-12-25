@@ -9,6 +9,7 @@ import { ChevronLeft, ChevronRight, FolderKanban, Plus, Search } from 'lucide-re
 import { useApp } from '../context/AppContext';
 import { useNavigation } from '../context/NavigationContext';
 import { ProjectCard } from '../components/project/ProjectCard';
+import { useChatInbox } from '../hooks/useChatInbox';
 import { ErrorBlock, Loading } from '../components/common/LoadStates';
 import { ApiError, errorMessage, workService } from '../services';
 import type { Project } from '../types';
@@ -59,6 +60,7 @@ export const TasksPage: React.FC = () => {
   // The dashboard links here with ?filter=awaiting_payment and the like.
   const queryFilter = currentRoute.query.filter;
 
+  const inbox = useChatInbox();
   const [filter, setFilter] = useState<FilterChip>(() =>
     FILTERS.some((f) => f.id === queryFilter) ? (queryFilter as FilterChip) : 'all',
   );
@@ -152,10 +154,14 @@ export const TasksPage: React.FC = () => {
     });
     if (listApiMissing) {
       const start = (page - 1) * PAGE_SIZE;
-      return list.slice(start, start + PAGE_SIZE);
+      list = list.slice(start, start + PAGE_SIZE);
     }
-    return list;
-  }, [sourceList, listApiMissing, filter, debouncedSearch, page]);
+    // The chat inbox is the live source for unread dots.
+    return list.map((p) => {
+      const unread = inbox.unreadByProject[p.id];
+      return unread === undefined || unread === p.unreadCount ? p : { ...p, unreadCount: unread };
+    });
+  }, [sourceList, listApiMissing, filter, debouncedSearch, page, inbox.unreadByProject]);
 
   const effectiveTotal = listApiMissing
     ? sourceList.filter((p) => {

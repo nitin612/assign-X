@@ -37,6 +37,7 @@ import {
   formatDate,
   formatDateTime,
   formatMoney,
+  onProjectUpdated,
   resolveSignedFileUrl,
   userService,
   workService,
@@ -213,6 +214,15 @@ export const ProjectDetailPage: React.FC = () => {
       }),
     [],
   );
+
+  // Status changed elsewhere (quote sent, delivered, completed): refetch without clearing the page.
+  const liveId = project?.id;
+  useEffect(() => {
+    if (!liveId) return;
+    return onProjectUpdated((e) => {
+      if (e.projectId === liveId) void refresh();
+    });
+  }, [liveId, refresh]);
 
   const payment = usePaymentConfirmation(projectId, {
     isAwaitingPayment: !project || project.prdStatus === 'awaiting_payment',

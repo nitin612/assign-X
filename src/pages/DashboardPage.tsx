@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useNavigation } from '../context/NavigationContext';
+import { useChatInbox } from '../hooks/useChatInbox';
 import { ErrorBlock, Loading } from '../components/common/LoadStates';
 import { CategoryIcon } from '../components/common/CategoryIcon';
 import { ApiError, errorMessage, formatMoney, relativeTime, STATUS_LABEL, workService } from '../services';
@@ -128,6 +129,7 @@ export const DashboardPage: React.FC = () => {
   const { currentUser, recentProjects, notifications } = useApp();
   const { navigate } = useNavigation();
 
+  const inbox = useChatInbox();
   const [projects, setProjects] = useState<Project[]>([]);
   const [counts, setCounts] = useState<Partial<Record<StatKey, number>>>({});
   const [attention, setAttention] = useState<{ quotesAwaitingPayment: number; deliveriesAwaitingApproval: number } | null>(null);
@@ -224,6 +226,12 @@ export const DashboardPage: React.FC = () => {
           <p className="mt-1 text-sm text-slate-600 dark:text-zinc-400">
             Your tasks at a glance: what needs you, what is running, and what just happened.
           </p>
+          {inbox.totalUnread > 0 && (
+            <p className="mt-2 inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-zinc-300" role="status">
+              <span className="w-2 h-2 rounded-full bg-[#EE6B50]" aria-hidden="true" />
+              {inbox.totalUnread === 1 ? '1 unread message' : `${inbox.totalUnread} unread messages`}
+            </p>
+          )}
         </div>
         <button
           type="button"
